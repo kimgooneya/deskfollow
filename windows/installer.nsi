@@ -1,7 +1,7 @@
 ﻿; MonitorSwitch 설치 프로그램. 먼저 dotnet build windows -c Release 로 exe를 만든다.
 Unicode true
 SetCompressor /SOLID lzma
-!include MUI2.nsh
+!include LogicLib.nsh
 
 !define APP MonitorSwitch
 !define TITLE "MonitorSwitch"
@@ -17,6 +17,7 @@ RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 ManifestDPIAware true
 
+LoadLanguageFile "${NSISDIR}\Contrib\Language files\Korean.nlf"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1042 "ProductName" "${TITLE}"
 VIAddVersionKey /LANG=1042 "FileDescription" "${TITLE} 설치"
@@ -24,16 +25,40 @@ VIAddVersionKey /LANG=1042 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "LegalCopyright" "MIT License"
 
-!define MUI_ICON "../icon/app.ico"
-!define MUI_UNICON "../icon/app.ico"
-!define MUI_WELCOMEPAGE_TEXT "MonitorSwitch ${VERSION}을 설치합니다.$\r$\n$\r$\n설치가 끝나면 컴퓨터를 켜고 로그인할 때마다 트레이에서 자동으로 실행됩니다. 트레이 메뉴의 $\"컴퓨터를 켜면 자동 실행$\"에서 끌 수 있습니다.$\r$\n$\r$\n실행 중인 이전 버전은 종료되고, 설정은 그대로 남습니다."
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP}.exe"
-!insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "Korean"
+Icon "../icon/app.ico"
+UninstallIcon "../icon/app.ico"
+
+; 설치 화면은 앱이 그린다(Setup.cs). 그 화면이 이 파일을 /S로 다시 실행하면 아래 Section이 조용히 설치한다.
+; 사본 이름에 Setup이 들어가야 --quit이 설치 화면까지 끄지 않는다.
+!define SCREEN "$PLUGINSDIR\${APP}Setup.exe"
+
+Function .onInit
+  ${IfNot} ${Silent}
+    InitPluginsDir
+    File "/oname=${SCREEN}" "bin/Release/net48/${APP}.exe"
+    ExecWait '"${SCREEN}" --setup "$EXEPATH"'
+    SetErrorLevel 0
+    Quit
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  ${IfNot} ${Silent}
+    InitPluginsDir
+    ; 작업 폴더가 설치 폴더면 폴더를 지울 수 없다.
+    SetOutPath "$PLUGINSDIR"
+    ClearErrors
+    CopyFiles /SILENT "$INSTDIR\${APP}.exe" "${SCREEN}"
+    ${IfNot} ${Errors}
+      ExecWait '"${SCREEN}" --uninstall "$INSTDIR\uninstall.exe"'
+      Quit
+    ${EndIf}
+    ; 앱 파일이 이미 없으면 화면을 띄울 수 없으니 기본 창으로 묻는다.
+    MessageBox MB_YESNO "${TITLE}를 제거할까요?" IDYES +2
+    Quit
+    SetSilent silent
+  ${EndIf}
+FunctionEnd
 
 Section
   ; 실행 중인 앱은 파일을 바꿀 수 없으니 먼저 끈다. 예전 단독 exe도 함께 꺼진다.
@@ -41,8 +66,14 @@ Section
   File "/oname=$PLUGINSDIR\${APP}.exe" "bin/Release/net48/${APP}.exe"
   ExecWait '"$PLUGINSDIR\${APP}.exe" --quit'
 
+  ; 조용히 설치할 때는 파일을 쓰지 못해도 그냥 넘어가므로 직접 확인해 설치 화면에 알린다.
+  ClearErrors
   SetOutPath "$INSTDIR"
   File "bin/Release/net48/${APP}.exe"
+  ${If} ${Errors}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${TITLE}.lnk" "$INSTDIR\${APP}.exe"
 
