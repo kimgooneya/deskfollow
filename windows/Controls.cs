@@ -91,6 +91,58 @@ abstract class ModernForm : Form
     }
 }
 
+// 제목과 닫기 버튼을 앱이 직접 그리는 창. 제목 줄을 끌어서 옮긴다.
+abstract class DialogForm : ModernForm
+{
+    readonly IconButton close = new IconButton(Glyph.Close) { TabStop = false };
+
+    protected DialogForm()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        Controls.Add(close);
+        close.Click += (sender, e) => Close();
+    }
+
+    protected int HeaderHeight => S(48);
+
+    protected override void StyleWindow() => Native.StylePopup(Handle);
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            const int dropShadow = 0x20000;
+            var parameters = base.CreateParams;
+            parameters.ClassStyle |= dropShadow;
+            return parameters;
+        }
+    }
+
+    protected void PlaceHeader(int width)
+    {
+        close.AccessibleName = Tr("close");
+        close.SetBounds(width - S(8) - S(32), S(8), S(32), S(32));
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        const int hitTest = 0x84, client = 1, caption = 2;
+        base.WndProc(ref message);
+        if (message.Msg != hitTest || (int)message.Result != client) return;
+        var position = message.LParam.ToInt64();
+        if (PointToClient(new Point((short)position, (short)(position >> 16))).Y < HeaderHeight) message.Result = (IntPtr)caption;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        Theme.DrawText(e.Graphics, Text, Theme.Font(15 * Ratio, true), new Rectangle(S(22), 0, close.Left - S(30), HeaderHeight), Theme.Text);
+        // Windows 11에서는 DWM이 둥근 테두리를 그린다.
+        if (Native.Windows11) return;
+        using (var pen = new Pen(Theme.Border)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+    }
+}
+
 // 줄바꿈되는 글
 class TextBlock : Label
 {
@@ -206,7 +258,7 @@ sealed class IconButton : FlatControl
 
     protected override void Draw(Graphics graphics)
     {
-        if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(8), Held ? Theme.Pressed : Theme.Hover);
+        if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(8), Held || Parent.BackColor == Theme.Back ? Theme.Pressed : Theme.Hover);
         var size = S(18);
         Glyphs.Draw(graphics, glyph, new RectangleF((Width - size) / 2f, (Height - size) / 2f, size, size), Theme.Text);
         if (!dot) return;
@@ -427,15 +479,14 @@ sealed class LanguageRow : FlatControl
 }
 
 // 처음 시작할 때 언어를 고르는 창. 누르면 바로 정해지고, 그냥 닫으면 시스템의 언어로 정한다.
-sealed class LanguageForm : ModernForm
+sealed class LanguageForm : DialogForm
 {
-    readonly TextBlock title = new TextBlock { Text = Tr("chooseLanguage"), Pixels = 20, Strong = true };
     readonly TextBlock hint = new TextBlock { Text = Tr("chooseLanguageHint"), Pixels = 13, Secondary = true };
     readonly List<LanguageRow> rows = new List<LanguageRow>();
 
     public LanguageForm()
     {
-        Text = "MonitorSwitch";
+        Text = Tr("chooseLanguage");
         foreach (var (code, name) in Languages)
         {
             var row = new LanguageRow { Code = code, Text = name, Current = code == L10n.Current };
@@ -443,7 +494,7 @@ sealed class LanguageForm : ModernForm
             rows.Add(row);
         }
         Controls.AddRange(rows.ToArray());
-        Controls.AddRange(new Control[] { title, hint });
+        Controls.AddRange(new Control[] { hint });
         ActiveControl = rows[CurrentIndex];
         FormClosed += (sender, e) => { if (Chosen == null) Chosen = L10n.Current; };
     }
@@ -459,8 +510,8 @@ sealed class LanguageForm : ModernForm
     protected override Size Arrange()
     {
         int width = S(320), pad = S(12), inner = width - pad * 2;
-        var y = title.Place(pad + S(14), S(20), inner - S(28)) + S(4);
-        y = hint.Place(pad + S(14), y, inner - S(28)) + S(12);
+        PlaceHeader(width);
+        var y = hint.Place(S(22), HeaderHeight, width - S(44)) + S(12);
         foreach (var row in rows)
         {
             row.SetBounds(pad, y, inner, S(42));
@@ -471,7 +522,7 @@ sealed class LanguageForm : ModernForm
 }
 
 // 포트 이름 바꾸기
-sealed class RenameDialog : ModernForm
+sealed class RenameDialog : DialogForm
 {
     readonly TextBlock hint = new TextBlock { Text = Tr("renameHint"), Secondary = true, Pixels = 13 };
     readonly InputBox input = new InputBox();
@@ -483,7 +534,6 @@ sealed class RenameDialog : ModernForm
     public RenameDialog(string title, string value)
     {
         Text = title;
-        MinimizeBox = false;
         TopMost = true;
         input.Field.Text = value;
         Controls.AddRange(new Control[] { input, save, cancel, hint });
@@ -500,7 +550,8 @@ sealed class RenameDialog : ModernForm
     protected override Size Arrange()
     {
         int width = S(360), pad = S(20), inner = width - pad * 2, half = (inner - S(8)) / 2;
-        var y = hint.Place(pad, S(16), inner) + S(10);
+        PlaceHeader(width);
+        var y = hint.Place(pad, HeaderHeight, inner) + S(10);
         input.Place(pad, y, inner, Ratio);
         y = input.Bottom + S(20);
         save.SetBounds(pad, y, half, S(34));

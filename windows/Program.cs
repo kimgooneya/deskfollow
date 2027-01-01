@@ -697,7 +697,7 @@ sealed class PanelForm : ModernForm
 }
 
 // 설정 창
-sealed class SettingsForm : ModernForm
+sealed class SettingsForm : DialogForm
 {
     sealed class PortLine
     {
@@ -810,7 +810,8 @@ sealed class SettingsForm : ModernForm
 
         void Middle(TextBlock text, int x, int top, int height, int space) => text.Place(x, top + (height - text.HeightFor(space)) / 2, space);
 
-        var y = general.Place(pad + S(2), S(12), inner) + S(8);
+        PlaceHeader(width);
+        var y = general.Place(pad + S(2), HeaderHeight, inner) + S(8);
         generalCard.SetBounds(pad, y, inner, row * 2 + line);
         startup.SetBounds(S(10), S(3), inner - S(20), row - S(6));
         hotKeys.SetBounds(S(10), row + S(3), inner - S(20), row - S(6));

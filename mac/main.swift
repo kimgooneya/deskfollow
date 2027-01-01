@@ -852,8 +852,7 @@ struct LanguageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(tr("chooseLanguage")).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 14)
-            Text(tr("chooseLanguageHint")).font(.system(size: 13)).foregroundStyle(Theme.subText).padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 12)
+            Text(tr("chooseLanguageHint")).font(.system(size: 13)).foregroundStyle(Theme.subText).padding(.horizontal, 14).padding(.bottom, 12)
             ForEach(L10n.languages, id: \.code) { language in
                 let isCurrent = language.code == L10n.current
                 Button { choose(language.code) } label: {
@@ -1045,7 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 choice = $0
                 languageWindow?.close()
             }))
-            window.title = "MonitorSwitch"
+            window.title = tr("chooseLanguage")
             window.styleMask = [.titled, .closable]
             window.titlebarAppearsTransparent = true
             window.backgroundColor = Theme.windowCard

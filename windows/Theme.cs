@@ -96,7 +96,7 @@ static class Theme
         TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
 }
 
-enum Glyph { Gear, More, Check, Chevron, Warning }
+enum Glyph { Gear, More, Check, Chevron, Warning, Close }
 
 static class Glyphs
 {
@@ -129,6 +129,10 @@ static class Glyphs
                     break;
                 case Glyph.Check:
                     graphics.DrawLines(pen, new[] { new PointF(4, 10.5f), new PointF(8, 14.5f), new PointF(16, 6) });
+                    break;
+                case Glyph.Close:
+                    graphics.DrawLine(pen, 5, 5, 15, 15);
+                    graphics.DrawLine(pen, 15, 5, 5, 15);
                     break;
                 case Glyph.Warning:
                     graphics.DrawPolygon(pen, new[] { new PointF(10, 3), new PointF(18, 17), new PointF(2, 17) });
