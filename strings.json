@@ -1,0 +1,443 @@
+{
+  "appTitle": {
+    "ko": "모니터 입력 전환",
+    "en": "Switch monitor input",
+    "ja": "モニター入力の切り替え",
+    "zh-Hans": "切换显示器输入",
+    "zh-Hant": "切換螢幕輸入",
+    "es": "Cambiar la entrada del monitor",
+    "fr": "Changer l’entrée du moniteur"
+  },
+  "settings": { "ko": "설정", "en": "Settings", "ja": "設定", "zh-Hans": "设置", "zh-Hant": "設定", "es": "Ajustes", "fr": "Réglages" },
+  "settingsMenu": { "ko": "설정…", "en": "Settings…", "ja": "設定…", "zh-Hans": "设置…", "zh-Hant": "設定…", "es": "Ajustes…", "fr": "Réglages…" },
+  "settingsAttention": {
+    "ko": "설정, 확인 필요",
+    "en": "Settings, needs attention",
+    "ja": "設定、確認が必要です",
+    "zh-Hans": "设置，需要检查",
+    "zh-Hant": "設定，需要檢查",
+    "es": "Ajustes, requiere atención",
+    "fr": "Réglages, à vérifier"
+  },
+  "quit": { "ko": "종료", "en": "Quit", "ja": "終了", "zh-Hans": "退出", "zh-Hant": "結束", "es": "Salir", "fr": "Quitter" },
+  "done": { "ko": "완료", "en": "Done", "ja": "完了", "zh-Hans": "完成", "zh-Hant": "完成", "es": "Listo", "fr": "Terminé" },
+  "save": { "ko": "저장", "en": "Save", "ja": "保存", "zh-Hans": "保存", "zh-Hant": "儲存", "es": "Guardar", "fr": "Enregistrer" },
+  "cancel": { "ko": "취소", "en": "Cancel", "ja": "キャンセル", "zh-Hans": "取消", "zh-Hant": "取消", "es": "Cancelar", "fr": "Annuler" },
+  "close": { "ko": "닫기", "en": "Close", "ja": "閉じる", "zh-Hans": "关闭", "zh-Hant": "關閉", "es": "Cerrar", "fr": "Fermer" },
+  "ok": { "ko": "확인", "en": "OK", "ja": "OK", "zh-Hans": "好", "zh-Hant": "好", "es": "Aceptar", "fr": "OK" },
+  "switching": { "ko": "전환하는 중…", "en": "Switching…", "ja": "切り替え中…", "zh-Hans": "正在切换…", "zh-Hant": "正在切換…", "es": "Cambiando…", "fr": "Changement en cours…" },
+  "currentInput": { "ko": "현재 입력", "en": "Current input", "ja": "現在の入力", "zh-Hans": "当前输入", "zh-Hant": "目前輸入", "es": "Entrada actual", "fr": "Entrée actuelle" },
+  "more": {
+    "ko": "{0} 더 보기",
+    "en": "More for {0}",
+    "ja": "{0}のその他の操作",
+    "zh-Hans": "{0} 更多选项",
+    "zh-Hant": "{0} 更多選項",
+    "es": "Más opciones de {0}",
+    "fr": "Plus d’options pour {0}"
+  },
+  "otherInput": {
+    "ko": "기타 입력 {0}",
+    "en": "Other input {0}",
+    "ja": "その他の入力 {0}",
+    "zh-Hans": "其他输入 {0}",
+    "zh-Hant": "其他輸入 {0}",
+    "es": "Otra entrada {0}",
+    "fr": "Autre entrée {0}"
+  },
+  "mouseDetail": {
+    "ko": "마우스 {0}번",
+    "en": "Mouse channel {0}",
+    "ja": "マウス {0}番",
+    "zh-Hans": "鼠标 {0} 号",
+    "zh-Hant": "滑鼠 {0} 號",
+    "es": "Ratón: canal {0}",
+    "fr": "Souris : canal {0}"
+  },
+  "thisComputer": { "ko": "이 컴퓨터", "en": "This computer", "ja": "このパソコン", "zh-Hans": "本机", "zh-Hant": "這台電腦", "es": "Este equipo", "fr": "Cet ordinateur" },
+  "hotKeyHint": { "ko": "{0} + 숫자", "en": "{0} + number", "ja": "{0} + 数字", "zh-Hans": "{0} + 数字", "zh-Hant": "{0} + 數字", "es": "{0} + número", "fr": "{0} + chiffre" },
+  "rename": { "ko": "이름 바꾸기…", "en": "Rename…", "ja": "名前を変更…", "zh-Hans": "重命名…", "zh-Hant": "重新命名…", "es": "Cambiar nombre…", "fr": "Renommer…" },
+  "renameTitle": { "ko": "{0} 이름", "en": "Name for {0}", "ja": "{0}の名前", "zh-Hans": "{0} 的名称", "zh-Hant": "{0} 的名稱", "es": "Nombre de {0}", "fr": "Nom de {0}" },
+  "renameHint": {
+    "ko": "비워 두면 기본 이름으로 돌아갑니다.",
+    "en": "Leave empty to use the default name.",
+    "ja": "空欄にすると元の名前に戻ります。",
+    "zh-Hans": "留空则恢复默认名称。",
+    "zh-Hant": "留空則恢復預設名稱。",
+    "es": "Déjalo vacío para usar el nombre original.",
+    "fr": "Laissez vide pour reprendre le nom par défaut."
+  },
+  "mouseNumber": {
+    "ko": "함께 보낼 마우스 번호",
+    "en": "Mouse channel to send to",
+    "ja": "一緒に送るマウスの番号",
+    "zh-Hans": "鼠标一同切换到",
+    "zh-Hant": "滑鼠一併切換到",
+    "es": "Canal al que enviar el ratón",
+    "fr": "Canal où envoyer la souris"
+  },
+  "mouseNone": { "ko": "보내지 않음", "en": "Don’t send", "ja": "送らない", "zh-Hans": "不切换", "zh-Hant": "不切換", "es": "No enviar", "fr": "Aucun" },
+  "mouseHost": { "ko": "{0}번", "en": "Channel {0}", "ja": "{0}番", "zh-Hans": "{0} 号", "zh-Hant": "{0} 號", "es": "Canal {0}", "fr": "Canal {0}" },
+  "homePort": {
+    "ko": "이 컴퓨터의 포트",
+    "en": "This computer’s port",
+    "ja": "このパソコンのポート",
+    "zh-Hans": "本机的端口",
+    "zh-Hant": "這台電腦的連接埠",
+    "es": "Puerto de este equipo",
+    "fr": "Port de cet ordinateur"
+  },
+  "hidePort": {
+    "ko": "이 포트 숨기기",
+    "en": "Hide this port",
+    "ja": "このポートを隠す",
+    "zh-Hans": "隐藏此端口",
+    "zh-Hant": "隱藏此連接埠",
+    "es": "Ocultar este puerto",
+    "fr": "Masquer ce port"
+  },
+  "monitorSilent": {
+    "ko": "모니터가 응답하지 않습니다.",
+    "en": "The monitor isn’t responding.",
+    "ja": "モニターが応答しません。",
+    "zh-Hans": "显示器没有响应。",
+    "zh-Hant": "螢幕沒有回應。",
+    "es": "El monitor no responde.",
+    "fr": "Le moniteur ne répond pas."
+  },
+  "sendFailed": {
+    "ko": "모니터에 명령을 보내지 못했습니다.",
+    "en": "Couldn’t send the command to the monitor.",
+    "ja": "モニターに切り替えの指示を送れませんでした。",
+    "zh-Hans": "无法向显示器发送指令。",
+    "zh-Hant": "無法向螢幕傳送指令。",
+    "es": "No se pudo enviar la orden al monitor.",
+    "fr": "Impossible d’envoyer la commande au moniteur."
+  },
+  "notSwitched": {
+    "ko": "{0}(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다.",
+    "en": "Couldn’t switch to {0}. The device may be off, or nothing may be connected to that port.",
+    "ja": "{0}に切り替わりませんでした。機器の電源が切れているか、何も接続されていないポートかもしれません。",
+    "zh-Hans": "未能切换到 {0}。设备可能已关机，或该端口没有连接设备。",
+    "zh-Hant": "未能切換到 {0}。裝置可能已關機，或該連接埠沒有連接裝置。",
+    "es": "No se cambió a {0}. Puede que el dispositivo esté apagado o que no haya nada conectado a ese puerto.",
+    "fr": "Le passage à {0} a échoué. L’appareil est peut-être éteint, ou rien n’est branché sur ce port."
+  },
+  "mouseNotHere": {
+    "ko": "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다.",
+    "en": "Couldn’t send the mouse because it isn’t connected to this computer.",
+    "ja": "マウスがこのパソコンに接続されていないため、送れませんでした。",
+    "zh-Hans": "鼠标未连接到本机，无法一同切换。",
+    "zh-Hant": "滑鼠未連接到這台電腦，無法一併切換。",
+    "es": "No se pudo enviar el ratón porque no está conectado a este equipo.",
+    "fr": "Impossible d’envoyer la souris : elle n’est pas connectée à cet ordinateur."
+  },
+  "mouseFailed": {
+    "ko": "마우스가 전환 명령에 응답하지 않았습니다.",
+    "en": "The mouse didn’t respond to the switch command.",
+    "ja": "マウスが切り替えの指示に応答しませんでした。",
+    "zh-Hans": "鼠标没有响应切换指令。",
+    "zh-Hant": "滑鼠沒有回應切換指令。",
+    "es": "El ratón no respondió a la orden de cambio.",
+    "fr": "La souris n’a pas répondu à la commande de changement."
+  },
+  "mouseBlocked": {
+    "ko": "마우스를 보내지 못했습니다.",
+    "en": "Couldn’t send the mouse.",
+    "ja": "マウスを送れませんでした。",
+    "zh-Hans": "无法切换鼠标。",
+    "zh-Hant": "無法切換滑鼠。",
+    "es": "No se pudo enviar el ratón.",
+    "fr": "Impossible d’envoyer la souris."
+  },
+  "noPorts": {
+    "ko": "보이는 포트가 없습니다. 설정에서 켜 주세요.",
+    "en": "No ports are shown. Turn them on in Settings.",
+    "ja": "表示するポートがありません。設定でオンにしてください。",
+    "zh-Hans": "没有显示的端口。请在设置中打开。",
+    "zh-Hant": "沒有顯示的連接埠。請在設定中開啟。",
+    "es": "No hay puertos visibles. Actívalos en Ajustes.",
+    "fr": "Aucun port affiché. Activez-les dans les réglages."
+  },
+  "hotKeysTaken": {
+    "ko": "다른 앱이 사용 중인 단축키: {0}",
+    "en": "Shortcuts used by another app: {0}",
+    "ja": "ほかのアプリが使用中のショートカット: {0}",
+    "zh-Hans": "已被其他应用占用的快捷键：{0}",
+    "zh-Hant": "已被其他 App 使用的快速鍵：{0}",
+    "es": "Atajos que usa otra aplicación: {0}",
+    "fr": "Raccourcis utilisés par une autre app : {0}"
+  },
+  "general": { "ko": "일반", "en": "General", "ja": "一般", "zh-Hans": "通用", "zh-Hant": "一般", "es": "General", "fr": "Général" },
+  "startup": {
+    "ko": "컴퓨터를 켜면 자동 실행",
+    "en": "Start with the computer",
+    "ja": "パソコンの起動時に自動で実行",
+    "zh-Hans": "开机时自动运行",
+    "zh-Hant": "開機時自動執行",
+    "es": "Abrir al encender el equipo",
+    "fr": "Ouvrir au démarrage de l’ordinateur"
+  },
+  "startupDetail": {
+    "ko": "로그인하면 창 없이 실행합니다.",
+    "en": "Runs without a window when you sign in.",
+    "ja": "サインインするとウインドウなしで実行します。",
+    "zh-Hans": "登录后在后台运行，不显示窗口。",
+    "zh-Hant": "登入後在背景執行，不顯示視窗。",
+    "es": "Se ejecuta sin ventana al iniciar sesión.",
+    "fr": "S’exécute sans fenêtre à l’ouverture de session."
+  },
+  "hotKeys": {
+    "ko": "단축키로 포트 전환",
+    "en": "Switch ports with shortcuts",
+    "ja": "ショートカットでポートを切り替え",
+    "zh-Hans": "用快捷键切换端口",
+    "zh-Hant": "用快速鍵切換連接埠",
+    "es": "Cambiar de puerto con atajos",
+    "fr": "Changer de port avec des raccourcis"
+  },
+  "language": {
+    "ko": "언어 (Language)",
+    "en": "Language",
+    "ja": "言語 (Language)",
+    "zh-Hans": "语言 (Language)",
+    "zh-Hant": "語言 (Language)",
+    "es": "Idioma (Language)",
+    "fr": "Langue (Language)"
+  },
+  "ports": { "ko": "포트", "en": "Ports", "ja": "ポート", "zh-Hans": "端口", "zh-Hant": "連接埠", "es": "Puertos", "fr": "Ports" },
+  "name": { "ko": "이름", "en": "Name", "ja": "名前", "zh-Hans": "名称", "zh-Hant": "名稱", "es": "Nombre", "fr": "Nom" },
+  "mouseColumn": { "ko": "함께 보낼 마우스", "en": "Send mouse to", "ja": "マウスの送り先", "zh-Hans": "鼠标切换到", "zh-Hant": "滑鼠切換到", "es": "Enviar ratón a", "fr": "Envoyer la souris" },
+  "show": { "ko": "보이기", "en": "Show", "ja": "表示", "zh-Hans": "显示", "zh-Hant": "顯示", "es": "Mostrar", "fr": "Afficher" },
+  "showPort": { "ko": "{0} 보이기", "en": "Show {0}", "ja": "{0}を表示", "zh-Hans": "显示 {0}", "zh-Hant": "顯示 {0}", "es": "Mostrar {0}", "fr": "Afficher {0}" },
+  "homeDetail": {
+    "ko": "키보드가 넘어오면 이 포트로 바꿉니다.",
+    "en": "Switches here when the keyboard moves.",
+    "ja": "キーボードが来たらこのポートにします。",
+    "zh-Hans": "键盘切换过来时，转到此端口。",
+    "zh-Hant": "鍵盤切換過來時，轉到此連接埠。",
+    "es": "Cambia aquí al llegar el teclado.",
+    "fr": "Bascule ici à l’arrivée du clavier."
+  },
+  "homeNone": { "ko": "지정 안 함", "en": "Not set", "ja": "指定なし", "zh-Hans": "未指定", "zh-Hant": "未指定", "es": "Sin definir", "fr": "Non défini" },
+  "mousePermission": {
+    "ko": "마우스 권한",
+    "en": "Mouse permission",
+    "ja": "マウスの権限",
+    "zh-Hans": "鼠标权限",
+    "zh-Hant": "滑鼠權限",
+    "es": "Permiso para el ratón",
+    "fr": "Autorisation pour la souris"
+  },
+  "permitted": {
+    "ko": "입력 모니터링이 허용되어 있습니다.",
+    "en": "Input Monitoring is allowed.",
+    "ja": "入力監視が許可されています。",
+    "zh-Hans": "已允许“输入监控”。",
+    "zh-Hant": "已允許「輸入監控」。",
+    "es": "La supervisión de entrada está permitida.",
+    "fr": "La surveillance de l’entrée est autorisée."
+  },
+  "permissionNeeded": {
+    "ko": "마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요.",
+    "en": "To send the mouse, allow MonitorSwitch in System Settings > Privacy & Security > Input Monitoring, then reopen the app.",
+    "ja": "マウスを送るには、システム設定 > プライバシーとセキュリティ > 入力監視でMonitorSwitchを許可してから、アプリを開き直してください。",
+    "zh-Hans": "要切换鼠标，请在“系统设置”>“隐私与安全性”>“输入监控”中允许 MonitorSwitch，然后重新打开应用。",
+    "zh-Hant": "若要切換滑鼠，請在「系統設定」>「隱私權與安全性」>「輸入監控」中允許 MonitorSwitch，然後重新打開 App。",
+    "es": "Para enviar el ratón, permite MonitorSwitch en Ajustes del Sistema > Privacidad y seguridad > Supervisión de entrada y vuelve a abrir la aplicación.",
+    "fr": "Pour envoyer la souris, autorisez MonitorSwitch dans Réglages Système > Confidentialité et sécurité > Surveillance de l’entrée, puis rouvrez l’app."
+  },
+  "openSystemSettings": {
+    "ko": "시스템 설정 열기",
+    "en": "Open System Settings",
+    "ja": "システム設定を開く",
+    "zh-Hans": "打开系统设置",
+    "zh-Hant": "打開系統設定",
+    "es": "Abrir Ajustes del Sistema",
+    "fr": "Ouvrir Réglages Système"
+  },
+  "allowLoginItem": {
+    "ko": "시스템 설정 > 일반 > 로그인 항목에서 MonitorSwitch를 허용해 주세요.",
+    "en": "Allow MonitorSwitch in System Settings > General > Login Items.",
+    "ja": "システム設定 > 一般 > ログイン項目でMonitorSwitchを許可してください。",
+    "zh-Hans": "请在“系统设置”>“通用”>“登录项”中允许 MonitorSwitch。",
+    "zh-Hant": "請在「系統設定」>「一般」>「登入項目」中允許 MonitorSwitch。",
+    "es": "Permite MonitorSwitch en Ajustes del Sistema > General > Ítems de inicio.",
+    "fr": "Autorisez MonitorSwitch dans Réglages Système > Général > Ouverture."
+  },
+  "moveTitle": {
+    "ko": "MonitorSwitch를 응용 프로그램 폴더로 옮겨 주세요.",
+    "en": "Move MonitorSwitch to the Applications folder.",
+    "ja": "MonitorSwitchをアプリケーションフォルダに移動してください。",
+    "zh-Hans": "请将 MonitorSwitch 移到“应用程序”文件夹。",
+    "zh-Hant": "請將 MonitorSwitch 移到「應用程式」檔案夾。",
+    "es": "Mueve MonitorSwitch a la carpeta Aplicaciones.",
+    "fr": "Déplacez MonitorSwitch dans le dossier Applications."
+  },
+  "moveDetail": {
+    "ko": "설치 창에서 MonitorSwitch를 응용 프로그램 폴더로 끌어다 놓은 뒤, 그 폴더에서 열어 주세요.",
+    "en": "In the installer window, drag MonitorSwitch to the Applications folder, then open it from there.",
+    "ja": "インストール画面でMonitorSwitchをアプリケーションフォルダにドラッグし、そのフォルダから開いてください。",
+    "zh-Hans": "在安装窗口中将 MonitorSwitch 拖到“应用程序”文件夹，然后从该文件夹打开。",
+    "zh-Hant": "在安裝視窗中將 MonitorSwitch 拖到「應用程式」檔案夾，然後從該檔案夾打開。",
+    "es": "En la ventana de instalación, arrastra MonitorSwitch a la carpeta Aplicaciones y ábrelo desde allí.",
+    "fr": "Dans la fenêtre d’installation, faites glisser MonitorSwitch dans le dossier Applications, puis ouvrez-le depuis ce dossier."
+  },
+  "edit": { "ko": "편집", "en": "Edit", "ja": "編集", "zh-Hans": "编辑", "zh-Hant": "編輯", "es": "Edición", "fr": "Édition" },
+  "cut": { "ko": "오려두기", "en": "Cut", "ja": "カット", "zh-Hans": "剪切", "zh-Hant": "剪下", "es": "Cortar", "fr": "Couper" },
+  "copy": { "ko": "복사하기", "en": "Copy", "ja": "コピー", "zh-Hans": "拷贝", "zh-Hant": "拷貝", "es": "Copiar", "fr": "Copier" },
+  "paste": { "ko": "붙여넣기", "en": "Paste", "ja": "ペースト", "zh-Hans": "粘贴", "zh-Hant": "貼上", "es": "Pegar", "fr": "Coller" },
+  "selectAll": { "ko": "전체 선택", "en": "Select All", "ja": "すべてを選択", "zh-Hans": "全选", "zh-Hant": "全選", "es": "Seleccionar todo", "fr": "Tout sélectionner" },
+  "installTitle": {
+    "ko": "MonitorSwitch 설치",
+    "en": "Install MonitorSwitch",
+    "ja": "MonitorSwitchのインストール",
+    "zh-Hans": "安装 MonitorSwitch",
+    "zh-Hant": "安裝 MonitorSwitch",
+    "es": "Instalar MonitorSwitch",
+    "fr": "Installer MonitorSwitch"
+  },
+  "removeTitle": {
+    "ko": "MonitorSwitch 제거",
+    "en": "Uninstall MonitorSwitch",
+    "ja": "MonitorSwitchのアンインストール",
+    "zh-Hans": "卸载 MonitorSwitch",
+    "zh-Hant": "解除安裝 MonitorSwitch",
+    "es": "Desinstalar MonitorSwitch",
+    "fr": "Désinstaller MonitorSwitch"
+  },
+  "removeQuestion": {
+    "ko": "MonitorSwitch를 제거할까요?",
+    "en": "Uninstall MonitorSwitch?",
+    "ja": "MonitorSwitchを削除しますか？",
+    "zh-Hans": "要卸载 MonitorSwitch 吗？",
+    "zh-Hant": "要解除安裝 MonitorSwitch 嗎？",
+    "es": "¿Desinstalar MonitorSwitch?",
+    "fr": "Désinstaller MonitorSwitch ?"
+  },
+  "removeDetail": {
+    "ko": "포트 이름과 마우스 설정은 다시 설치할 때 쓰도록 남겨 둡니다.",
+    "en": "Port names and mouse settings are kept in case you install it again.",
+    "ja": "ポートの名前とマウスの設定は、再インストールに備えて残しておきます。",
+    "zh-Hans": "端口名称和鼠标设置会保留，供重新安装时使用。",
+    "zh-Hant": "連接埠名稱和滑鼠設定會保留，供重新安裝時使用。",
+    "es": "Los nombres de los puertos y los ajustes del ratón se conservan por si vuelves a instalarlo.",
+    "fr": "Les noms des ports et les réglages de la souris sont conservés pour une prochaine installation."
+  },
+  "remove": { "ko": "제거", "en": "Uninstall", "ja": "削除", "zh-Hans": "卸载", "zh-Hant": "解除安裝", "es": "Desinstalar", "fr": "Désinstaller" },
+  "install": { "ko": "설치", "en": "Install", "ja": "インストール", "zh-Hans": "安装", "zh-Hant": "安裝", "es": "Instalar", "fr": "Installer" },
+  "update": { "ko": "업데이트", "en": "Update", "ja": "アップデート", "zh-Hans": "更新", "zh-Hant": "更新", "es": "Actualizar", "fr": "Mettre à jour" },
+  "installDetail": {
+    "ko": "모니터와 마우스를 한 번에 다른 컴퓨터로 넘깁니다.\n\n컴퓨터를 켜면 트레이에서 자동으로 실행됩니다.\n앱 설정에서 끌 수 있습니다.",
+    "en": "Moves your monitor and mouse to another computer in one step.\n\nIt starts in the tray when you turn on the computer.\nYou can turn this off in the app’s settings.",
+    "ja": "モニターとマウスをまとめて別のパソコンに切り替えます。\n\nパソコンを起動すると、トレイで自動的に実行されます。\nアプリの設定でオフにできます。",
+    "zh-Hans": "将显示器和鼠标一次切换到另一台电脑。\n\n开机后会在托盘中自动运行。\n可在应用设置中关闭。",
+    "zh-Hant": "一次將螢幕和滑鼠切換到另一台電腦。\n\n開機後會在系統匣中自動執行。\n可在 App 設定中關閉。",
+    "es": "Pasa el monitor y el ratón a otro equipo de una sola vez.\n\nSe abre en la bandeja al encender el equipo.\nPuedes desactivarlo en los ajustes de la aplicación.",
+    "fr": "Bascule le moniteur et la souris vers un autre ordinateur en une seule fois.\n\nL’app s’ouvre dans la zone de notification au démarrage.\nVous pouvez désactiver cela dans ses réglages."
+  },
+  "reinstallDetail": {
+    "ko": "이미 설치된 앱을 다시 설치합니다. 설정은 그대로 남습니다.",
+    "en": "Reinstalls the app. Your settings are kept.",
+    "ja": "インストール済みのアプリを再インストールします。設定はそのまま残ります。",
+    "zh-Hans": "重新安装已安装的应用。设置会保留。",
+    "zh-Hant": "重新安裝已安裝的 App。設定會保留。",
+    "es": "Vuelve a instalar la aplicación. Tus ajustes se conservan.",
+    "fr": "Réinstalle l’app. Vos réglages sont conservés."
+  },
+  "updateDetail": {
+    "ko": "{0}에서 업데이트합니다. 설정은 그대로 남습니다.",
+    "en": "Updates from {0}. Your settings are kept.",
+    "ja": "{0}からアップデートします。設定はそのまま残ります。",
+    "zh-Hans": "从 {0} 更新。设置会保留。",
+    "zh-Hant": "從 {0} 更新。設定會保留。",
+    "es": "Actualiza desde la versión {0}. Tus ajustes se conservan.",
+    "fr": "Mise à jour depuis la version {0}. Vos réglages sont conservés."
+  },
+  "installing": { "ko": "설치하는 중…", "en": "Installing…", "ja": "インストール中…", "zh-Hans": "正在安装…", "zh-Hant": "正在安裝…", "es": "Instalando…", "fr": "Installation…" },
+  "removing": { "ko": "제거하는 중…", "en": "Uninstalling…", "ja": "アンインストール中…", "zh-Hans": "正在卸载…", "zh-Hant": "正在解除安裝…", "es": "Desinstalando…", "fr": "Désinstallation…" },
+  "wait": {
+    "ko": "잠시만 기다려 주세요.",
+    "en": "This takes a moment.",
+    "ja": "しばらくお待ちください。",
+    "zh-Hans": "请稍候。",
+    "zh-Hant": "請稍候。",
+    "es": "Espera un momento.",
+    "fr": "Veuillez patienter."
+  },
+  "installFailed": {
+    "ko": "설치하지 못했습니다",
+    "en": "Couldn’t install",
+    "ja": "インストールできませんでした",
+    "zh-Hans": "安装失败",
+    "zh-Hant": "安裝失敗",
+    "es": "No se pudo instalar",
+    "fr": "Échec de l’installation"
+  },
+  "removeFailed": {
+    "ko": "제거하지 못했습니다",
+    "en": "Couldn’t uninstall",
+    "ja": "アンインストールできませんでした",
+    "zh-Hans": "卸载失败",
+    "zh-Hant": "解除安裝失敗",
+    "es": "No se pudo desinstalar",
+    "fr": "Échec de la désinstallation"
+  },
+  "failedDetail": {
+    "ko": "MonitorSwitch가 실행 중이면 트레이 메뉴에서 종료한 뒤 다시 시도해 주세요.",
+    "en": "If MonitorSwitch is running, quit it from the tray menu and try again.",
+    "ja": "MonitorSwitchが実行中の場合は、トレイメニューから終了してもう一度お試しください。",
+    "zh-Hans": "如果 MonitorSwitch 正在运行，请从托盘菜单退出后重试。",
+    "zh-Hant": "如果 MonitorSwitch 正在執行，請從系統匣選單結束後再試一次。",
+    "es": "Si MonitorSwitch está abierto, ciérralo desde el menú de la bandeja e inténtalo de nuevo.",
+    "fr": "Si MonitorSwitch est ouvert, quittez-le depuis le menu de la zone de notification, puis réessayez."
+  },
+  "retry": { "ko": "다시 시도", "en": "Try again", "ja": "再試行", "zh-Hans": "重试", "zh-Hant": "再試一次", "es": "Reintentar", "fr": "Réessayer" },
+  "installed": { "ko": "설치했습니다", "en": "Installed", "ja": "インストールしました", "zh-Hans": "安装完成", "zh-Hant": "安裝完成", "es": "Instalado", "fr": "Installation terminée" },
+  "installedDetail": {
+    "ko": "트레이의 아이콘이나 시작 메뉴에서 열 수 있습니다.",
+    "en": "Open it from the tray icon or the Start menu.",
+    "ja": "トレイのアイコンまたはスタートメニューから開けます。",
+    "zh-Hans": "可从托盘图标或“开始”菜单打开。",
+    "zh-Hant": "可從系統匣圖示或「開始」功能表開啟。",
+    "es": "Ábrelo desde el icono de la bandeja o el menú Inicio.",
+    "fr": "Ouvrez-le depuis la zone de notification ou le menu Démarrer."
+  },
+  "removed": {
+    "ko": "제거했습니다",
+    "en": "Uninstalled",
+    "ja": "アンインストールしました",
+    "zh-Hans": "卸载完成",
+    "zh-Hant": "解除安裝完成",
+    "es": "Desinstalado",
+    "fr": "Désinstallation terminée"
+  },
+  "removedDetail": {
+    "ko": "MonitorSwitch를 이 컴퓨터에서 지웠습니다.",
+    "en": "MonitorSwitch was removed from this computer.",
+    "ja": "MonitorSwitchをこのパソコンから削除しました。",
+    "zh-Hans": "已从本机移除 MonitorSwitch。",
+    "zh-Hant": "已從這台電腦移除 MonitorSwitch。",
+    "es": "MonitorSwitch se eliminó de este equipo.",
+    "fr": "MonitorSwitch a été supprimé de cet ordinateur."
+  },
+  "open": { "ko": "열기", "en": "Open", "ja": "開く", "zh-Hans": "打开", "zh-Hant": "開啟", "es": "Abrir", "fr": "Ouvrir" },
+  "chooseLanguage": {
+    "ko": "언어 선택",
+    "en": "Choose your language",
+    "ja": "言語を選択",
+    "zh-Hans": "选择语言",
+    "zh-Hant": "選擇語言",
+    "es": "Elige el idioma",
+    "fr": "Choisissez la langue"
+  },
+  "chooseLanguageHint": {
+    "ko": "나중에 설정에서 바꿀 수 있습니다.",
+    "en": "You can change this later in Settings.",
+    "ja": "あとで設定から変更できます。",
+    "zh-Hans": "之后可以在设置中更改。",
+    "zh-Hant": "之後可以在設定中更改。",
+    "es": "Puedes cambiarlo después en Ajustes.",
+    "fr": "Vous pourrez la changer dans les réglages."
+  }
+}

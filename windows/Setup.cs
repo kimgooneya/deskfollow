@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using static L10n;
 
 // 설치와 제거 화면. installer.nsi가 이 exe의 사본을 띄우고, 실제 작업은 같은 설치(제거) 파일을 /S로 실행해서 한다.
 sealed class SetupForm : ModernForm
@@ -18,17 +19,18 @@ sealed class SetupForm : ModernForm
     readonly TextBlock title = new TextBlock { Pixels = 22, Strong = true };
     readonly TextBlock body = new TextBlock { Secondary = true };
     readonly ModernButton main = new ModernButton { Primary = true };
-    readonly ModernButton close = new ModernButton { Text = "취소" };
+    readonly ModernButton close = new ModernButton { Text = Tr("cancel") };
     readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer { Interval = 15 };
     readonly Stopwatch clock = new Stopwatch();
     Action mainAction;
     Rectangle bar;
+    int tallest;
 
     public SetupForm(string worker, bool removing)
     {
         this.worker = worker;
         this.removing = removing;
-        Text = removing ? "MonitorSwitch 제거" : "MonitorSwitch 설치";
+        Text = Tr(removing ? "removeTitle" : "installTitle");
         Controls.AddRange(new Control[] { main, close, title, body });
         CancelButton = close;
         AcceptButton = main;
@@ -40,13 +42,13 @@ sealed class SetupForm : ModernForm
         var old = InstalledVersion;
         var version = Application.ProductVersion;
         if (removing)
-            Say("MonitorSwitch를 제거할까요?", "포트 이름과 마우스 설정은 다시 설치할 때 쓰도록 남겨 둡니다.", "제거", Run);
+            Say(Tr("removeQuestion"), Tr("removeDetail"), Tr("remove"), Run);
         else
             Say("MonitorSwitch " + version,
-                old == null ? "모니터와 마우스를 한 번에 다른 컴퓨터로 넘깁니다.\n\n컴퓨터를 켜면 트레이에서 자동으로 실행됩니다.\n앱 설정에서 끌 수 있습니다."
-                    : old == version ? "이미 설치된 앱을 다시 설치합니다. 설정은 그대로 남습니다."
-                    : $"{old}에서 업데이트합니다. 설정은 그대로 남습니다.",
-                old != null && old != version ? "업데이트" : "설치", Run);
+                old == null ? Tr("installDetail")
+                    : old == version ? Tr("reinstallDetail")
+                    : Tr("updateDetail", old),
+                Tr(old != null && old != version ? "update" : "install"), Run);
     }
 
     static string InstalledVersion => Registry.GetValue(UninstallKey, "DisplayVersion", null) as string;
@@ -63,7 +65,7 @@ sealed class SetupForm : ModernForm
 
     async void Run()
     {
-        Say(removing ? "제거하는 중…" : "설치하는 중…", "잠시만 기다려 주세요.", null, null);
+        Say(Tr(removing ? "removing" : "installing"), Tr("wait"), null, null);
         close.Visible = false;
         clock.Restart();
         animation.Start();
@@ -71,12 +73,12 @@ sealed class SetupForm : ModernForm
         // 금방 끝나도 화면이 깜빡이지 않게 잠깐은 보여 준다.
         await Task.WhenAll(work, Task.Delay(700));
         animation.Stop();
-        close.Text = "닫기";
+        close.Text = Tr("close");
         close.Visible = true;
         if (!work.Result)
-            Say(removing ? "제거하지 못했습니다" : "설치하지 못했습니다", "MonitorSwitch가 실행 중이면 트레이 메뉴에서 종료한 뒤 다시 시도해 주세요.", "다시 시도", Run);
-        else if (removing) Say("제거했습니다", "MonitorSwitch를 이 컴퓨터에서 지웠습니다.", null, null);
-        else Say("설치했습니다", "트레이의 아이콘이나 시작 메뉴에서 열 수 있습니다.", "열기", OpenApp);
+            Say(Tr(removing ? "removeFailed" : "installFailed"), Tr("failedDetail"), Tr("retry"), Run);
+        else if (removing) Say(Tr("removed"), Tr("removedDetail"), null, null);
+        else Say(Tr("installed"), Tr("installedDetail"), Tr("open"), OpenApp);
         (main.Visible ? main : close).Focus();
     }
 
@@ -112,9 +114,11 @@ sealed class SetupForm : ModernForm
 
     protected override Size Arrange()
     {
-        int width = S(460), height = S(300), pad = S(28);
+        int width = S(460), pad = S(28);
         title.Place(pad, S(104), width - pad * 2);
         body.Place(pad, title.Bottom + S(10), width - pad * 2);
+        // 글이 길면 창을 늘리고, 글이 짧아져도 다시 줄이지 않는다.
+        var height = tallest = Math.Max(Math.Max(tallest, S(300)), body.Bottom + S(18) + S(34) + S(24));
         bar = new Rectangle(pad, height - pad - S(18), width - pad * 2, S(4));
         int buttonWidth = S(112), y = height - S(24) - S(34);
         close.SetBounds(width - pad - buttonWidth, y, buttonWidth, S(34));

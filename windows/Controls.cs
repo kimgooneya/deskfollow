@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using static L10n;
 
 // 테마와 화면 배율이 바뀌면 다시 배치하는 창. 크기는 모두 100% 기준으로 적고 S로 바꾼다.
 abstract class ModernForm : Form
@@ -198,10 +199,10 @@ sealed class IconButton : FlatControl
     public bool Dot
     {
         get => dot;
-        set { dot = value; AccessibleName = value ? "설정, 확인 필요" : "설정"; Invalidate(); }
+        set { dot = value; AccessibleName = Tr(value ? "settingsAttention" : "settings"); Invalidate(); }
     }
 
-    public IconButton(Glyph glyph, string name) { this.glyph = glyph; AccessibleName = name; }
+    public IconButton(Glyph glyph) { this.glyph = glyph; }
 
     protected override void Draw(Graphics graphics)
     {
@@ -226,11 +227,11 @@ sealed class PortRow : FlatControl
     {
         current = isCurrent;
         switching = isSwitching;
-        AccessibleName = $"{Title}, {SubTitle}{(current ? ", 현재 입력" : "")}";
+        AccessibleName = $"{Title}, {SubTitle}{(current ? ", " + Tr("currentInput") : "")}";
         Invalidate();
     }
 
-    string SubTitle => switching ? "전환하는 중…" : Detail;
+    string SubTitle => switching ? Tr("switching") : Detail;
 
     Rectangle More => new Rectangle(Width - S(38), (Height - S(30)) / 2, S(30), S(30));
 
@@ -410,13 +411,72 @@ sealed class InputBox : Panel
     }
 }
 
+// 언어 하나
+sealed class LanguageRow : FlatControl
+{
+    public string Code;
+    public bool Current;
+
+    protected override void Draw(Graphics graphics)
+    {
+        if (Current) Theme.FillRound(graphics, ClientRectangle, S(10), Theme.Tint);
+        else if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(10), Held ? Theme.Pressed : Theme.Hover);
+        Theme.DrawText(graphics, Text, Theme.Font(14 * Ratio, Current, Code), new Rectangle(S(14), 0, Width - S(56), Height), Theme.Text);
+        if (Current) Glyphs.Draw(graphics, Glyph.Check, new RectangleF(Width - S(32), (Height - S(18)) / 2f, S(18), S(18)), Theme.AccentText);
+    }
+}
+
+// 처음 시작할 때 언어를 고르는 창. 누르면 바로 정해지고, 그냥 닫으면 시스템의 언어로 정한다.
+sealed class LanguageForm : ModernForm
+{
+    readonly TextBlock title = new TextBlock { Text = Tr("chooseLanguage"), Pixels = 20, Strong = true };
+    readonly TextBlock hint = new TextBlock { Text = Tr("chooseLanguageHint"), Pixels = 13, Secondary = true };
+    readonly List<LanguageRow> rows = new List<LanguageRow>();
+
+    public LanguageForm()
+    {
+        Text = "MonitorSwitch";
+        foreach (var (code, name) in Languages)
+        {
+            var row = new LanguageRow { Code = code, Text = name, Current = code == L10n.Current };
+            row.Click += (sender, e) => { Chosen = code; Close(); };
+            rows.Add(row);
+        }
+        Controls.AddRange(rows.ToArray());
+        Controls.AddRange(new Control[] { title, hint });
+        ActiveControl = rows[CurrentIndex];
+        FormClosed += (sender, e) => { if (Chosen == null) Chosen = L10n.Current; };
+    }
+
+    protected override Color Surface => Theme.Card;
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        CenterOn(Screen.FromPoint(Cursor.Position).WorkingArea);
+    }
+
+    protected override Size Arrange()
+    {
+        int width = S(320), pad = S(12), inner = width - pad * 2;
+        var y = title.Place(pad + S(14), S(20), inner - S(28)) + S(4);
+        y = hint.Place(pad + S(14), y, inner - S(28)) + S(12);
+        foreach (var row in rows)
+        {
+            row.SetBounds(pad, y, inner, S(42));
+            y = row.Bottom;
+        }
+        return new Size(width, y + pad);
+    }
+}
+
 // 포트 이름 바꾸기
 sealed class RenameDialog : ModernForm
 {
-    readonly TextBlock hint = new TextBlock { Text = "비워 두면 기본 이름으로 돌아갑니다.", Secondary = true, Pixels = 13 };
+    readonly TextBlock hint = new TextBlock { Text = Tr("renameHint"), Secondary = true, Pixels = 13 };
     readonly InputBox input = new InputBox();
-    readonly ModernButton save = new ModernButton { Text = "저장", Primary = true, DialogResult = DialogResult.OK };
-    readonly ModernButton cancel = new ModernButton { Text = "취소", DialogResult = DialogResult.Cancel };
+    readonly ModernButton save = new ModernButton { Text = Tr("save"), Primary = true, DialogResult = DialogResult.OK };
+    readonly ModernButton cancel = new ModernButton { Text = Tr("cancel"), DialogResult = DialogResult.Cancel };
 
     public string Value => input.Field.Text.Trim();
 
