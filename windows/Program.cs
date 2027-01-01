@@ -881,12 +881,9 @@ sealed class TrayApp : ApplicationContext
             else OpenPanel(Cursor.Position);
         };
 
-        if (background)
-        {
-            // 패널을 띄우지 않아도 다른 스레드의 BeginInvoke를 받으려면 핸들이 있어야 한다.
-            _ = panel.Handle;
-            panel.RefreshCurrent();
-        }
+        // 패널을 띄우지 않아도 BeginInvoke를 받으려면 핸들이 있어야 한다.
+        _ = panel.Handle;
+        if (background) panel.RefreshCurrent();
         else OpenPanel();
         panel.WatchKeyboard();
         // 이미 실행 중일 때 exe를 다시 실행하면 패널을 연다.
