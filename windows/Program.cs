@@ -343,9 +343,12 @@ sealed class MainForm : Form
     byte target;
     int attemptsLeft;
     byte? lastPolled;
+    DateTime lastTick = DateTime.Now;
+    int followAttemptsLeft;
     DateTime lastPull;
 
     public byte? Current { get; private set; }
+    public string MouseProblem => mouseProblem.Text;
     public int PortCount => codes.Length;
 
     // 단축키 숫자는 포트를 숨겨도 바뀌지 않는다.
@@ -410,14 +413,20 @@ sealed class MainForm : Form
         SwitchInput(home, false);
     }
 
-    // 키보드를 받은 다른 컴퓨터가 모니터를 가져가면, 그 포트의 번호로 마우스를 보낸다.
+    // 다른 컴퓨터가 모니터를 가져가면, 그 포트의 번호로 마우스를 보낸다. 키보드, 트레이, 모니터 버튼 중 무엇으로 바꿨든 같다.
     void PollMonitor()
     {
+        // 잠자기에서 깨어났다면 그사이 바뀐 입력은 따라가지 않는다.
+        if (DateTime.Now - lastTick > TimeSpan.FromSeconds(30)) lastPolled = null;
+        lastTick = DateTime.Now;
         if (!(Ports.KeyboardPort is byte home) || check.Enabled) return;
-        if (!(Monitor.CurrentInput() is byte now)) return;
+        if (!(Monitor.CurrentInput() is byte now) || !codes.Contains(now)) return;
         if (now != Current) RefreshCurrent();
-        if (lastPolled == home && now != home) SendMouse(Ports.MouseHost(now), true);
+        if (now == home) followAttemptsLeft = 0;
+        else if (lastPolled == home) followAttemptsLeft = 3;
         lastPolled = now;
+        if (followAttemptsLeft > 0)
+            followAttemptsLeft = SendMouse(now, true) == Mouse.SendResult.Failed ? followAttemptsLeft - 1 : 0;
     }
 
     public void Open()
@@ -436,6 +445,7 @@ sealed class MainForm : Form
 
     public void SwitchInput(byte code, bool withMouse = true)
     {
+        ShowMouseProblem("");
         if (!Monitor.SwitchInput(Ports.WriteCode(code)))
         {
             System.Media.SystemSounds.Beep.Play();
@@ -447,18 +457,25 @@ sealed class MainForm : Form
         status.Text = $"{Ports.Name(code)}(으)로 전환하는 중…";
         check.Stop();
         check.Start();
-        if (withMouse) SendMouse(Ports.MouseHost(code));
+        if (withMouse) SendMouse(code);
     }
 
-    void SendMouse(int host, bool following = false)
+    Mouse.SendResult? SendMouse(byte code, bool following = false)
     {
-        if (host == 0) return;
+        var host = Ports.MouseHost(code);
+        if (host == 0) return null;
         var result = Mouse.SendTo(host);
-        // 앱 버튼으로 전환했다면 마우스는 이미 떠난 뒤다.
-        if (following && result == Mouse.SendResult.NotHere) return;
-        mouseProblem.Text = result == Mouse.SendResult.NotHere ? "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
-            : result == Mouse.SendResult.Failed ? "마우스가 전환 명령에 응답하지 않았습니다." : "";
-        mouseProblem.Visible = mouseProblem.Text != "";
+        // 이 컴퓨터로 불러올 때는 마우스를 가진 컴퓨터가 보내 주고, 뒤따라 보낼 때는 이미 떠났을 수 있다.
+        var expected = following || code == Ports.KeyboardPort;
+        ShowMouseProblem(result == Mouse.SendResult.NotHere ? expected ? "" : "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
+            : result == Mouse.SendResult.Failed ? "마우스가 전환 명령에 응답하지 않았습니다." : "");
+        return result;
+    }
+
+    void ShowMouseProblem(string text)
+    {
+        mouseProblem.Text = text;
+        mouseProblem.Visible = text != "";
     }
 
     void FillButtons()
@@ -539,7 +556,7 @@ sealed class TrayApp : ApplicationContext
         // 숨긴 포트의 단축키는 무시한다.
         hotKeys = new HotKeys(index =>
         {
-            foreach (var port in form.VisiblePorts.Where(port => port.Number == index + 1)) form.SwitchInput(port.Code);
+            foreach (var port in form.VisiblePorts.Where(port => port.Number == index + 1)) SwitchWithoutWindow(port.Code);
         });
         var failed = Enumerable.Range(0, Math.Min(form.PortCount, 9)).Where(index => !hotKeys.Register(index)).ToArray();
         if (failed.Length > 0)
@@ -556,6 +573,13 @@ sealed class TrayApp : ApplicationContext
         ThreadPool.RegisterWaitForSingleObject(showRequest, (state, timedOut) => form.BeginInvoke((Action)form.Open), null, Timeout.Infinite, false);
     }
 
+    // 창 없이 전환했을 때 마우스를 못 보냈으면 이유를 알림으로 보여 준다.
+    void SwitchWithoutWindow(byte code)
+    {
+        form.SwitchInput(code);
+        if (form.MouseProblem != "") tray.ShowBalloonTip(5000, "마우스를 보내지 못함", form.MouseProblem, ToolTipIcon.Warning);
+    }
+
     void FillMenu()
     {
         menu.Items.Clear();
@@ -566,11 +590,14 @@ sealed class TrayApp : ApplicationContext
             menu.Items.Add(new ToolStripSeparator());
         }
         foreach (var (code, number) in form.VisiblePorts)
-            menu.Items.Add(new ToolStripMenuItem(Ports.Name(code), null, (sender, e) => form.SwitchInput(code))
+        {
+            var mouseHost = Ports.MouseHost(code);
+            menu.Items.Add(new ToolStripMenuItem(Ports.Name(code) + (mouseHost == 0 ? "" : $"  (마우스 {mouseHost})"), null, (sender, e) => SwitchWithoutWindow(code))
             {
                 Checked = code == form.Current,
                 ShortcutKeyDisplayString = $"Ctrl+Alt+Shift+{number}",
             });
+        }
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("창 열기", null, (sender, e) => form.Open());
         menu.Items.Add("종료", null, (sender, e) => { tray.Visible = false; ExitThread(); });
