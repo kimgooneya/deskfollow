@@ -259,10 +259,44 @@ enum Ports {
     }
 }
 
+// MARK: - 설치
+
+/// dmg에서 끌어다 놓는 설치에는 설치 프로그램이 없으므로, 이전 앱을 끄는 일 등을 앱이 직접 한다.
+enum Install {
+    private static let path = Bundle.main.bundlePath
+
+    static var isInApplications: Bool {
+        path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
+    /// dmg 안에서 바로 열었다. 내려받은 앱을 옮기지 않고 열면 macOS가 임시 위치(AppTranslocation)에서 실행한다.
+    static var isTemporary: Bool { path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") }
+
+    static func askToMove() {
+        let alert = NSAlert()
+        alert.messageText = "MonitorSwitch를 응용 프로그램 폴더로 옮겨 주세요."
+        alert.informativeText = "설치 창에서 MonitorSwitch를 응용 프로그램 폴더로 끌어다 놓은 뒤, 그 폴더에서 열어 주세요."
+        alert.addButton(withTitle: "확인")
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    /// 다른 폴더에서 실행 중인 이전 버전을 끈다. 함께 켜져 있으면 단축키와 마우스 전환이 겹친다.
+    static func quitOthers() {
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0.processIdentifier != getpid() }
+        others.forEach { $0.terminate() }
+        let deadline = Date().addingTimeInterval(3)
+        while others.contains(where: { kill($0.processIdentifier, 0) == 0 }), Date() < deadline { usleep(50_000) }
+        others.filter { kill($0.processIdentifier, 0) == 0 }.forEach { $0.forceTerminate() }
+    }
+}
+
 // MARK: - 로그인할 때 자동 실행
 
 enum LoginItem {
-    private static let configuredKey = "loginItemConfigured"
+    private static let turnedOffKey = "loginItemTurnedOff"
+    private static let versionKey = "loginItemVersion"
 
     static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
 
@@ -270,7 +304,7 @@ enum LoginItem {
     static func set(_ enabled: Bool) -> String? {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            UserDefaults.standard.set(true, forKey: configuredKey)
+            UserDefaults.standard.set(!enabled, forKey: turnedOffKey)
             log.notice("자동 실행 \(enabled ? "켬" : "끔", privacy: .public)")
         } catch {
             log.error("자동 실행 변경 실패: \(error.localizedDescription, privacy: .public)")
@@ -279,10 +313,15 @@ enum LoginItem {
         return SMAppService.mainApp.status == .requiresApproval ? "시스템 설정 > 일반 > 로그인 항목에서 MonitorSwitch를 허용해 주세요." : nil
     }
 
-    /// 설치한 앱을 처음 열 때 한 번만 켠다. 그 뒤에 사용자가 끄면 다시 켜지 않는다. 빌드 폴더의 앱은 등록하지 않는다.
-    static func enableOnFirstLaunch() {
-        guard Bundle.main.bundlePath.hasPrefix("/Applications/"), !UserDefaults.standard.bool(forKey: configuredKey) else { return }
-        _ = set(true)
+    /// 새 버전을 설치하고 처음 열 때 켠다. 이전 앱을 지우고 새로 넣으면 등록이 사라질 수 있어 버전마다 한 번 확인한다.
+    /// 사용자가 앱이나 시스템 설정에서 꺼 두었으면 그대로 둔다. 빌드 폴더의 앱은 등록하지 않는다.
+    static func enableAfterInstall() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        guard Install.isInApplications, UserDefaults.standard.string(forKey: versionKey) != version else { return }
+        if !UserDefaults.standard.bool(forKey: turnedOffKey), ![.enabled, .requiresApproval].contains(SMAppService.mainApp.status) {
+            guard set(true) == nil else { return }
+        }
+        UserDefaults.standard.set(version, forKey: versionKey)
     }
 
     /// 로그인 항목으로 실행되었다. applicationDidFinishLaunching 안에서만 알 수 있다.
@@ -644,6 +683,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let launchedAtLogin = LoginItem.launchedAtLogin
+        if Install.isTemporary {
+            Install.askToMove()
+            NSApp.terminate(nil)
+            return
+        }
+        Install.quitOthers()
         let icon = Bundle.main.image(forResource: "menubar")
         icon?.isTemplate = true
         icon?.accessibilityDescription = "모니터 입력 전환"
@@ -656,8 +702,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         registerHotKeys()
         state.watchKeyboard()
         state.watchMonitor()
-        LoginItem.enableOnFirstLaunch()
-        if LoginItem.launchedAtLogin { state.refresh() } else { showWindow() }
+        LoginItem.enableAfterInstall()
+        state.refreshLoginItem()
+        if launchedAtLogin { state.refresh() } else { showWindow() }
     }
 
     /// 이미 실행 중일 때 앱이나 Dock 아이콘을 다시 누르면 창을 연다.
