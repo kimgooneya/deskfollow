@@ -101,11 +101,13 @@ final class Mouse {
 
     private init(device: IOHIDDevice) { self.device = device }
 
+    static var isPermitted: Bool { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted }
+
     private static func open() -> (mouse: Mouse?, problem: SendResult) {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
         IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x046D, kIOHIDProductIDKey: 0xB023] as CFDictionary)
         guard let device = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first else { return (nil, .notHere) }
-        guard IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted else {
+        guard isPermitted else {
             IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
             return (nil, .noPermission)
         }
@@ -273,6 +275,10 @@ final class AppState: ObservableObject {
     @Published private(set) var current: UInt8?
     @Published private(set) var status = ""
     @Published private(set) var mouseProblem = ""
+    /// 권한이 없어 마우스를 보내지 못했다. 자세한 안내는 설정에서만 보여 준다.
+    @Published private(set) var mouseBlocked = false
+    @Published private(set) var mousePermitted = Mouse.isPermitted
+    @Published var showsSettings = false
     @Published private(set) var hasHidden = false
 
     private var check: DispatchWorkItem?
@@ -348,6 +354,11 @@ final class AppState: ObservableObject {
         show(Monitor.find()?.currentInput())
     }
 
+    /// 마우스를 함께 보내도록 해 두었는데 권한이 없다.
+    var needsPermission: Bool { !mousePermitted && ports.contains { $0.mouseHost != 0 } }
+
+    func refreshPermission() { mousePermitted = Mouse.isPermitted }
+
     private func show(_ input: UInt8?) {
         current = input
         status = current.map { "현재 입력: \(Ports.name($0))" } ?? "모니터가 응답하지 않습니다."
@@ -355,6 +366,7 @@ final class AppState: ObservableObject {
 
     func switchInput(to code: UInt8, withMouse: Bool = true) {
         mouseProblem = ""
+        mouseBlocked = false
         guard Monitor.find()?.switchInput(to: Ports.writeCode(code)) == true else {
             NSSound.beep()
             status = "모니터에 명령을 보내지 못했습니다."
@@ -387,12 +399,14 @@ final class AppState: ObservableObject {
         guard host != 0 else { return nil }
         let result = Mouse.send(to: host)
         log.notice("마우스 \(host)번으로 보내기: \(String(describing: result), privacy: .public)")
+        mouseBlocked = result == .noPermission
+        refreshPermission()
         switch result {
         case .sent, .alreadyThere: mouseProblem = ""
         // 이 컴퓨터로 불러올 때는 마우스를 가진 컴퓨터가 보내 주고, 뒤따라 보낼 때는 이미 떠났을 수 있다.
         case .notHere where following || code == Ports.keyboardPort: mouseProblem = ""
         case .notHere: mouseProblem = "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
-        case .noPermission: mouseProblem = "마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요."
+        case .noPermission: mouseProblem = "마우스를 보내지 못했습니다. 설정에서 권한을 확인해 주세요."
         case .failed: mouseProblem = "마우스가 전환 명령에 응답하지 않았습니다."
         }
         return result
@@ -403,8 +417,10 @@ final class AppState: ObservableObject {
         reloadPorts()
     }
 
-    func hide(_ code: UInt8) {
-        Ports.hidden.insert(code)
+    func hide(_ code: UInt8) { setHidden(code, true) }
+
+    func setHidden(_ code: UInt8, _ hidden: Bool) {
+        if hidden { Ports.hidden.insert(code) } else { Ports.hidden.remove(code) }
         reloadPorts()
     }
 
@@ -438,7 +454,19 @@ struct PortsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(state.status).font(.headline).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top) {
+                Text(state.status).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button { state.showsSettings = true } label: {
+                    Image(systemName: "gearshape").font(.title3)
+                        .overlay(alignment: .topTrailing) {
+                            if state.needsPermission { Circle().fill(.orange).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(state.needsPermission ? "설정 (권한 확인 필요)" : "설정")
+                .accessibilityLabel(state.needsPermission ? "설정, 권한 확인 필요" : "설정")
+            }
             if !state.mouseProblem.isEmpty {
                 Text(state.mouseProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
@@ -478,6 +506,67 @@ struct PortsView: View {
         }
         .padding(18)
         .frame(width: 400)
+        .sheet(isPresented: $state.showsSettings) { SettingsView(state: state) }
+    }
+}
+
+// MARK: - 설정
+
+struct SettingsView: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("설정").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 8) {
+                Text("마우스 권한").font(.headline)
+                if state.mousePermitted {
+                    Label("입력 모니터링이 허용되어 있습니다.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Text("마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요.")
+                        .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Button("시스템 설정 열기") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+                    }
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("포트").font(.headline)
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    GridRow {
+                        Text("이름")
+                        Text("함께 보낼 마우스")
+                        Text("보이기")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    ForEach(state.codes, id: \.self) { code in
+                        GridRow {
+                            Text(Ports.name(code)).lineLimit(1)
+                            Picker("함께 보낼 마우스", selection: Binding(get: { Ports.mouseHost(code) }, set: { state.setMouseHost(code, to: $0) })) {
+                                Text("보내지 않음").tag(0)
+                                ForEach(1...3, id: \.self) { Text("\($0)번").tag($0) }
+                            }
+                            .labelsHidden().fixedSize()
+                            Toggle("보이기", isOn: Binding(get: { !Ports.hidden.contains(code) }, set: { state.setHidden(code, !$0) })).labelsHidden()
+                        }
+                    }
+                }
+                Picker("이 컴퓨터의 포트", selection: Binding(get: { Ports.keyboardPort }, set: { state.setKeyboardPort($0) })) {
+                    Text("지정 안 함").tag(UInt8?.none)
+                    ForEach(state.codes, id: \.self) { Text(Ports.name($0)).tag(UInt8?.some($0)) }
+                }
+                .fixedSize()
+                Text("키보드가 이 컴퓨터에 연결되면 모니터를 이 포트로 불러옵니다.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("완료") { state.showsSettings = false }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear { state.refreshPermission() }
     }
 }
 
@@ -522,12 +611,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowDidBecomeKey(_ notification: Notification) { state.refresh() }
 
+    /// 시스템 설정에서 권한을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
+    func applicationDidBecomeActive(_ notification: Notification) { state.refreshPermission() }
+
+    /// 설정 모달이 열려 있어도 앱을 종료할 수 있게 한다.
+    func windowWillBeginSheet(_ notification: Notification) {
+        DispatchQueue.main.async { [self] in window.attachedSheet?.preventsApplicationTerminationWhenModal = false }
+    }
+
     @objc private func showWindow() {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// 창 없이 전환했을 때 마우스를 못 보냈으면 이유를 창으로 알린다. 외장 모니터는 이미 넘어갔을 수 있어 내장 화면에 띄운다.
+    @objc private func showSettings() {
+        showWindow()
+        state.showsSettings = true
+    }
+
+    /// 창 없이 전환했을 때 마우스를 못 보냈으면 이유를 창으로, 권한 문제면 설정 모달로 알린다. 외장 모니터는 이미 넘어갔을 수 있어 내장 화면에 띄운다.
     private func switchWithoutWindow(to code: UInt8) {
         state.switchInput(to: code)
         guard !state.mouseProblem.isEmpty else { return }
@@ -537,11 +639,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if let area = builtIn?.visibleFrame {
             window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2))
         }
-        showWindow()
+        if state.mouseBlocked { showSettings() } else { showWindow() }
     }
 
     private func makeMainMenu() -> NSMenu {
         let app = NSMenu()
+        app.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: ",").target = self
         app.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose), keyEquivalent: "w")
         app.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let edit = NSMenu(title: "편집")
@@ -600,6 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "창 열기", action: #selector(showWindow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "")
     }
 
