@@ -253,6 +253,12 @@ enum Ports {
         set { UserDefaults.standard.set(newValue.map { Int($0) }, forKey: "keyboardPort") }
     }
 
+    /// 단축키를 쓸지. 따로 끄지 않았으면 쓴다.
+    static var usesHotKeys: Bool {
+        get { UserDefaults.standard.object(forKey: "usesHotKeys") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "usesHotKeys") }
+    }
+
     static var hidden: Set<UInt8> {
         get { Set((UserDefaults.standard.array(forKey: "hidden") as? [Int] ?? []).map(UInt8.init)) }
         set { UserDefaults.standard.set(newValue.map(Int.init), forKey: "hidden") }
@@ -355,6 +361,13 @@ final class AppState: ObservableObject {
     @Published private(set) var hasHidden = false
     @Published private(set) var startsAtLogin = LoginItem.isEnabled
     @Published private(set) var loginItemProblem = ""
+    @Published var usesHotKeys = Ports.usesHotKeys {
+        didSet {
+            Ports.usesHotKeys = usesHotKeys
+            onHotKeysChange()
+        }
+    }
+    var onHotKeysChange = {}
 
     private var check: DispatchWorkItem?
     private var poll: Timer?
@@ -561,7 +574,7 @@ struct PortsView: View {
                     Button { state.switchInput(to: port.id) } label: {
                         VStack(spacing: 4) {
                             Text(port.name).font(.title3.weight(.semibold)).lineLimit(1)
-                            Text("\(Ports.defaultName(port.id))  ⌃⌥⇧\(port.number)" + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
+                            Text(Ports.defaultName(port.id) + (state.usesHotKeys ? "  ⌃⌥⇧\(port.number)" : "") + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
                                 .font(.caption).opacity(0.75)
                         }
                         .frame(maxWidth: .infinity, minHeight: 64)
@@ -608,6 +621,7 @@ struct SettingsView: View {
                 if !state.loginItemProblem.isEmpty {
                     Text(state.loginItemProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
+                Toggle("단축키로 포트 전환 (⌃⌥⇧ + 숫자)", isOn: $state.usesHotKeys)
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
@@ -700,6 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSApp.mainMenu = makeMainMenu()
         installHotKeyHandler()
         registerHotKeys()
+        state.onHotKeysChange = { [unowned self] in registerHotKeys() }
         state.watchKeyboard()
         state.watchMonitor()
         LoginItem.enableAfterInstall()
@@ -768,7 +783,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return main
     }
 
+    /// 설정에 맞춰 단축키를 등록하거나 푼다. 끄면 다른 앱이 같은 단축키를 쓸 수 있다.
     private func registerHotKeys() {
+        hotKeys.forEach { if let key = $0 { UnregisterEventHotKey(key) } }
+        hotKeys = []
+        guard state.usesHotKeys else { return }
         let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
         for (index, key) in keys.prefix(state.codes.count).enumerated() {
             var ref: EventHotKeyRef?
@@ -801,7 +820,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             menu.addItem(.separator())
         }
         for port in state.ports {
-            let item = NSMenuItem(title: port.name + (port.mouseHost == 0 ? "" : "  (마우스 \(port.mouseHost))"), action: #selector(pickPort), keyEquivalent: port.number <= 9 ? "\(port.number)" : "")
+            let item = NSMenuItem(title: port.name + (port.mouseHost == 0 ? "" : "  (마우스 \(port.mouseHost))"), action: #selector(pickPort), keyEquivalent: state.usesHotKeys && port.number <= 9 ? "\(port.number)" : "")
             item.keyEquivalentModifierMask = [.control, .option, .shift]
             item.target = self
             item.tag = Int(port.id)
