@@ -1,0 +1,4 @@
+#!/bin/sh
+# 실행 중인 이전 버전을 끈다. 어느 폴더에서 실행했든 같다.
+pkill -x MonitorSwitch
+exit 0

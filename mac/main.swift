@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import IOKit
 import IOKit.hid
 import OSLog
+import ServiceManagement
 import SwiftUI
 
 private let log = Logger(subsystem: "local.monitorswitch", category: "app")
@@ -258,6 +259,39 @@ enum Ports {
     }
 }
 
+// MARK: - 로그인할 때 자동 실행
+
+enum LoginItem {
+    private static let configuredKey = "loginItemConfigured"
+
+    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    /// 실패하면 이유를 돌려준다.
+    static func set(_ enabled: Bool) -> String? {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            UserDefaults.standard.set(true, forKey: configuredKey)
+            log.notice("자동 실행 \(enabled ? "켬" : "끔", privacy: .public)")
+        } catch {
+            log.error("자동 실행 변경 실패: \(error.localizedDescription, privacy: .public)")
+            return error.localizedDescription
+        }
+        return SMAppService.mainApp.status == .requiresApproval ? "시스템 설정 > 일반 > 로그인 항목에서 MonitorSwitch를 허용해 주세요." : nil
+    }
+
+    /// 설치한 앱을 처음 열 때 한 번만 켠다. 그 뒤에 사용자가 끄면 다시 켜지 않는다. 빌드 폴더의 앱은 등록하지 않는다.
+    static func enableOnFirstLaunch() {
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/"), !UserDefaults.standard.bool(forKey: configuredKey) else { return }
+        _ = set(true)
+    }
+
+    /// 로그인 항목으로 실행되었다. applicationDidFinishLaunching 안에서만 알 수 있다.
+    static var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+    }
+}
+
 // MARK: - 창과 메뉴가 함께 쓰는 상태
 
 final class AppState: ObservableObject {
@@ -280,6 +314,8 @@ final class AppState: ObservableObject {
     @Published private(set) var mousePermitted = Mouse.isPermitted
     @Published var showsSettings = false
     @Published private(set) var hasHidden = false
+    @Published private(set) var startsAtLogin = LoginItem.isEnabled
+    @Published private(set) var loginItemProblem = ""
 
     private var check: DispatchWorkItem?
     private var poll: Timer?
@@ -356,6 +392,16 @@ final class AppState: ObservableObject {
 
     /// 마우스를 함께 보내도록 해 두었는데 권한이 없다.
     var needsPermission: Bool { !mousePermitted && ports.contains { $0.mouseHost != 0 } }
+
+    func setStartsAtLogin(_ enabled: Bool) {
+        loginItemProblem = LoginItem.set(enabled) ?? ""
+        startsAtLogin = LoginItem.isEnabled
+    }
+
+    func refreshLoginItem() {
+        startsAtLogin = LoginItem.isEnabled
+        if startsAtLogin { loginItemProblem = "" }
+    }
 
     func refreshPermission() { mousePermitted = Mouse.isPermitted }
 
@@ -519,6 +565,13 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("설정").font(.title2.weight(.semibold))
             VStack(alignment: .leading, spacing: 8) {
+                Toggle("로그인할 때 자동 실행", isOn: Binding(get: { state.startsAtLogin }, set: { state.setStartsAtLogin($0) }))
+                if !state.loginItemProblem.isEmpty {
+                    Text(state.loginItemProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
                 Text("마우스 권한").font(.headline)
                 if state.mousePermitted {
                     Label("입력 모니터링이 허용되어 있습니다.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -566,7 +619,10 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 380)
-        .onAppear { state.refreshPermission() }
+        .onAppear {
+            state.refreshPermission()
+            state.refreshLoginItem()
+        }
     }
 }
 
@@ -600,7 +656,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         registerHotKeys()
         state.watchKeyboard()
         state.watchMonitor()
-        showWindow()
+        LoginItem.enableOnFirstLaunch()
+        if LoginItem.launchedAtLogin { state.refresh() } else { showWindow() }
     }
 
     /// 이미 실행 중일 때 앱이나 Dock 아이콘을 다시 누르면 창을 연다.
@@ -611,8 +668,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowDidBecomeKey(_ notification: Notification) { state.refresh() }
 
-    /// 시스템 설정에서 권한을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
-    func applicationDidBecomeActive(_ notification: Notification) { state.refreshPermission() }
+    /// 시스템 설정에서 권한이나 로그인 항목을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        state.refreshPermission()
+        state.refreshLoginItem()
+    }
 
     /// 설정 모달이 열려 있어도 앱을 종료할 수 있게 한다.
     func windowWillBeginSheet(_ notification: Notification) {

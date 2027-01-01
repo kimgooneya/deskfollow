@@ -25,6 +25,15 @@
 - macOS: 모니터 전환(DP 1, HDMI 1)과 마우스 보내기를 확인했습니다. 키보드 따라가기는 아직 확인 중입니다.
 - Windows: 컴파일만 확인했고 실제 동작은 아직 확인 중입니다.
 
+## 설치
+
+두 앱 모두 설치하면 바로 실행되고, 그다음부터는 로그인할 때 창 없이 트레이(메뉴 막대)에서 자동으로 실행됩니다. 실행 중인 이전 버전은 설치할 때 종료되고 설정은 그대로 남습니다.
+
+- **macOS:** `MonitorSwitch-버전.pkg`를 엽니다. `응용 프로그램` 폴더에 설치됩니다. 공증하지 않아 처음에는 막힐 수 있습니다. 그때는 시스템 설정 > 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다. 지울 때는 앱을 휴지통으로 옮깁니다.
+- **Windows:** `MonitorSwitch-Setup-버전.exe`를 실행합니다. 관리자 권한 없이 현재 사용자에게만 설치됩니다. 서명하지 않아 "PC 보호" 창이 뜨면 추가 정보 > 실행을 누릅니다. 지울 때는 설정 > 앱에서 제거합니다.
+
+자동 실행은 macOS에서는 앱 설정의 "로그인할 때 자동 실행", Windows에서는 트레이 메뉴의 "컴퓨터를 켜면 자동 실행"에서 끌 수 있습니다. 새 버전을 설치해도 꺼 둔 상태가 유지됩니다.
+
 ## 빌드
 
 **macOS** (Apple Silicon, macOS 14 이상, Xcode 명령줄 도구)
@@ -33,7 +42,9 @@
 mac/build.sh
 ```
 
-`mac/MonitorSwitch.app`이 만들어집니다. 마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 허용해야 합니다. 다시 빌드하면 권한도 다시 허용해야 합니다.
+`mac/MonitorSwitch.app`이 만들어집니다. 마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 허용해야 합니다. Apple Development 인증서가 없으면 다시 빌드할 때마다 권한도 다시 허용해야 합니다.
+
+설치 프로그램은 `mac/package.sh`로 만듭니다. 앱을 빌드한 뒤 `mac/MonitorSwitch-버전.pkg`에 담습니다.
 
 **Windows** (Windows 10/11에서 실행, .NET SDK로 빌드)
 
@@ -41,7 +52,11 @@ mac/build.sh
 dotnet build windows -c Release
 ```
 
-`windows/bin/Release/net48/MonitorSwitch.exe` 파일 하나만 있으면 됩니다.
+설치 프로그램은 [NSIS](https://nsis.sourceforge.io)로 만듭니다. `windows/bin/MonitorSwitch-Setup-버전.exe`가 만들어집니다.
+
+```bash
+makensis windows/installer.nsi
+```
 
 ## 설정
 
