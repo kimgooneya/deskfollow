@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -27,6 +28,8 @@ abstract class ModernForm : Form
 
     public int S(double value) => (int)Math.Round(value * Ratio);
 
+    protected virtual Color Surface => Theme.Back;
+
     // 내용을 배치하고 창 안쪽 크기를 돌려준다.
     protected abstract Size Arrange();
 
@@ -42,11 +45,13 @@ abstract class ModernForm : Form
 
     protected void CenterOn(Rectangle area) => Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
 
+    protected virtual void StyleWindow() => Native.StyleTitleBar(Handle);
+
     void ApplyTheme()
     {
-        BackColor = Theme.Back;
+        BackColor = Surface;
         ForeColor = Theme.Text;
-        Native.StyleTitleBar(Handle);
+        StyleWindow();
         Relayout();
     }
 
@@ -108,12 +113,12 @@ class TextBlock : Label
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(Theme.Back);
+        e.Graphics.Clear(Parent.BackColor);
         TextRenderer.DrawText(e.Graphics, Text, TextFont, ClientRectangle, Secondary ? Theme.SubText : Theme.Text, Flags);
     }
 }
 
-// 노란 경고 띠
+// 경고 띠
 sealed class WarningBar : TextBlock
 {
     int S(double value) => (int)Math.Round(value * Ratio);
@@ -125,8 +130,8 @@ sealed class WarningBar : TextBlock
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(Theme.Back);
-        Theme.FillRound(e.Graphics, ClientRectangle, S(6), Theme.WarnBack, Theme.Border, Math.Max(1, S(1)));
+        e.Graphics.Clear(Parent.BackColor);
+        Theme.FillRound(e.Graphics, ClientRectangle, S(10), Theme.WarnBack, Theme.WarnBack, Math.Max(1, S(1)));
         Glyphs.Draw(e.Graphics, Glyph.Warning, new RectangleF(S(14), S(12), S(18), S(18)), Theme.Warn);
         TextRenderer.DrawText(e.Graphics, Text, TextFont, TextBox(Width, Height), Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
     }
@@ -155,13 +160,13 @@ abstract class FlatControl : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(Theme.Back);
+        e.Graphics.Clear(Parent.BackColor);
         Draw(e.Graphics);
         if (!Focused || !ShowFocusCues) return;
         var width = Math.Max(2, S(2));
         var box = RectangleF.Inflate(ClientRectangle, -width / 2f, -width / 2f);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = Theme.Round(box, S(6)))
+        using (var path = Theme.Round(box, S(8)))
         using (var pen = new Pen(Theme.Text, width)) e.Graphics.DrawPath(pen, path);
     }
 }
@@ -177,8 +182,8 @@ sealed class ModernButton : FlatControl
     {
         var fill = Primary
             ? Theme.Mix(Theme.Accent, Theme.Back, !Enabled ? 0.6 : Held ? 0.2 : Hovered ? 0.1 : 0)
-            : Held ? Theme.CardPressed : Hovered ? Theme.CardHover : Theme.Card;
-        Theme.FillRound(graphics, ClientRectangle, S(4), fill, Primary ? fill : Theme.Border, Math.Max(1, S(1)));
+            : Held ? Theme.Pressed : Hovered ? Theme.Hover : Theme.Card;
+        Theme.FillRound(graphics, ClientRectangle, S(8), fill, Primary ? fill : Theme.Field, Math.Max(1, S(1)));
         Theme.DrawText(graphics, Text, Theme.Font(14 * Ratio), ClientRectangle, Primary ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter);
     }
 }
@@ -187,36 +192,47 @@ sealed class ModernButton : FlatControl
 sealed class IconButton : FlatControl
 {
     readonly Glyph glyph;
+    bool dot;
+
+    // 확인할 것이 있으면 주황 점을 붙인다.
+    public bool Dot
+    {
+        get => dot;
+        set { dot = value; AccessibleName = value ? "설정, 확인 필요" : "설정"; Invalidate(); }
+    }
 
     public IconButton(Glyph glyph, string name) { this.glyph = glyph; AccessibleName = name; }
 
     protected override void Draw(Graphics graphics)
     {
-        if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(4), Held ? Theme.Card : Theme.MenuHover);
+        if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(8), Held ? Theme.Pressed : Theme.Hover);
         var size = S(18);
         Glyphs.Draw(graphics, glyph, new RectangleF((Width - size) / 2f, (Height - size) / 2f, size, size), Theme.Text);
+        if (!dot) return;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var brush = new SolidBrush(Color.FromArgb(0xF0, 0x8C, 0x00))) graphics.FillEllipse(brush, Width - S(12), S(6), S(7), S(7));
     }
 }
 
-// 포트 하나. 지금 보고 있는 포트는 강조색으로 채운다. 오른쪽의 ⋯를 누르거나 오른쪽 클릭하면 메뉴가 나온다.
-sealed class PortCard : FlatControl
+// 포트 하나. 왼쪽은 단축키 숫자. 오른쪽의 ⋯를 누르거나 오른쪽 클릭하면 메뉴가 나온다.
+sealed class PortRow : FlatControl
 {
     public byte Code;
-    public string Title, Detail, Shortcut;
-    bool current, overMore;
+    public int Number;
+    public string Title, Detail;
+    bool current, switching, overMore;
 
-    public bool IsCurrent
+    public void Show(bool isCurrent, bool isSwitching)
     {
-        get => current;
-        set
-        {
-            current = value;
-            AccessibleName = $"{Title}, {Detail}{(value ? ", 현재 입력" : "")}";
-            Invalidate();
-        }
+        current = isCurrent;
+        switching = isSwitching;
+        AccessibleName = $"{Title}, {SubTitle}{(current ? ", 현재 입력" : "")}";
+        Invalidate();
     }
 
-    Rectangle More => new Rectangle(Width - S(44), (Height - S(32)) / 2, S(32), S(32));
+    string SubTitle => switching ? "전환하는 중…" : Detail;
+
+    Rectangle More => new Rectangle(Width - S(38), (Height - S(30)) / 2, S(30), S(30));
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -236,39 +252,63 @@ sealed class PortCard : FlatControl
 
     protected override void Draw(Graphics graphics)
     {
-        var fill = current ? Theme.Mix(Theme.Accent, Theme.Back, Held && !overMore ? 0.2 : Hovered && !overMore ? 0.1 : 0)
-            : Held && !overMore ? Theme.CardPressed : Hovered && !overMore ? Theme.CardHover : Theme.Card;
-        var text = current ? Theme.OnAccent : Theme.Text;
-        var sub = current ? Theme.Mix(Theme.OnAccent, fill, 0.15) : Theme.SubText;
-        Theme.FillRound(graphics, ClientRectangle, S(6), fill, current ? fill : Theme.Border, Math.Max(1, S(1)));
-        Glyphs.Draw(graphics, Glyph.Monitor, new RectangleF(S(18), (Height - S(22)) / 2f, S(22), S(22)), text);
+        if (current) Theme.FillRound(graphics, ClientRectangle, S(10), Theme.Tint);
+        else if (Hovered) Theme.FillRound(graphics, ClientRectangle, S(10), Held && !overMore ? Theme.Pressed : Theme.Hover);
 
-        if (overMore) Theme.FillRound(graphics, More, S(4), current ? Theme.Mix(fill, Theme.OnAccent, 0.15) : Theme.MenuHover);
-        Glyphs.Draw(graphics, Glyph.More, new RectangleF(More.X + S(7), More.Y + S(7), S(18), S(18)), text);
+        var badge = new Rectangle(S(10), (Height - S(28)) / 2, S(28), S(28));
+        Theme.FillRound(graphics, badge, S(8), current ? Theme.Accent : Theme.Badge);
+        Theme.DrawText(graphics, Number.ToString(), Theme.Font(14 * Ratio, true), badge, current ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter);
 
-        var small = Theme.Font(12 * Ratio);
-        var right = More.X - S(8);
-        if (Shortcut != "")
+        if (overMore) Theme.FillRound(graphics, More, S(8), Theme.Mix(current ? Theme.Tint : Theme.Hover, Theme.Text, 0.1));
+        Glyphs.Draw(graphics, Glyph.More, new RectangleF(More.X + S(6), More.Y + S(6), S(18), S(18)), Theme.SubText);
+        var right = More.X - S(6);
+        if (current)
         {
-            var width = Theme.TextWidth(Shortcut, small);
-            Theme.DrawText(graphics, Shortcut, small, new Rectangle(right - width, 0, width, Height), sub);
-            right -= width + S(12);
+            right -= S(18);
+            Glyphs.Draw(graphics, Glyph.Check, new RectangleF(right, (Height - S(18)) / 2f, S(18), S(18)), Theme.AccentText);
+            right -= S(6);
         }
-        var left = S(56);
-        if (Detail == "") Theme.DrawText(graphics, Title, Theme.Font(15 * Ratio, true), new Rectangle(left, 0, right - left, Height), text);
+        var left = S(50);
+        var title = Theme.Font(14 * Ratio, true);
+        if (SubTitle == "") Theme.DrawText(graphics, Title, title, new Rectangle(left, 0, right - left, Height), Theme.Text);
         else
         {
-            Theme.DrawText(graphics, Title, Theme.Font(15 * Ratio, true), new Rectangle(left, S(10), right - left, S(24)), text);
-            Theme.DrawText(graphics, Detail, small, new Rectangle(left, S(34), right - left, S(20)), sub);
+            Theme.DrawText(graphics, Title, title, new Rectangle(left, S(7), right - left, S(21)), Theme.Text);
+            Theme.DrawText(graphics, SubTitle, Theme.Font(12 * Ratio), new Rectangle(left, S(28), right - left, S(19)), Theme.SubText);
         }
     }
 }
 
-// 설명과 스위치가 있는 설정 한 줄
+// 설정 항목을 묶는 상자. 안의 줄 사이에 선을 긋는다.
+sealed class CardPanel : Panel
+{
+    readonly List<int> lines = new List<int>();
+
+    public CardPanel() { DoubleBuffered = true; }
+
+    public void SetLines(IEnumerable<int> tops)
+    {
+        lines.Clear();
+        lines.AddRange(tops);
+        BackColor = Theme.Card;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var ratio = (FindForm() as ModernForm)?.Ratio ?? 1;
+        var width = Math.Max(1, (int)ratio);
+        e.Graphics.Clear(Parent.BackColor);
+        Theme.FillRound(e.Graphics, ClientRectangle, 10 * ratio, Theme.Card, Theme.Border, width);
+        using (var brush = new SolidBrush(Theme.Border))
+            foreach (var top in lines) e.Graphics.FillRectangle(brush, 0, top, Width, width);
+    }
+}
+
+// 스위치. 글이 있으면 설명과 함께 한 줄을 차지한다.
 sealed class SwitchRow : CheckBox
 {
     public string Detail = "";
-    bool hovered;
 
     public SwitchRow()
     {
@@ -277,33 +317,75 @@ sealed class SwitchRow : CheckBox
         UseMnemonic = false;
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
-
     protected override void OnPaint(PaintEventArgs e)
     {
         var ratio = (FindForm() as ModernForm)?.Ratio ?? 1;
         int S(double value) => (int)Math.Round(value * ratio);
         var graphics = e.Graphics;
-        graphics.Clear(Theme.Back);
-        Theme.FillRound(graphics, ClientRectangle, S(6), hovered ? Theme.CardHover : Theme.Card, Theme.Border, Math.Max(1, S(1)));
+        graphics.Clear(Parent.BackColor);
 
-        var track = new RectangleF(Width - S(56), (Height - S(20)) / 2f, S(40), S(20));
-        Theme.FillRound(graphics, track, S(10), Checked ? Theme.Accent : Theme.Card, Checked ? Theme.Accent : Theme.Track, Math.Max(1, S(1)));
-        var knob = S(12);
-        using (var brush = new SolidBrush(Checked ? Theme.OnAccent : Theme.Track))
-            graphics.FillEllipse(brush, Checked ? track.Right - knob - S(4) : track.X + S(4), track.Y + (track.Height - knob) / 2, knob, knob);
+        var track = new RectangleF(Width - S(38) - S(4), (Height - S(22)) / 2f, S(38), S(22));
+        Theme.FillRound(graphics, track, S(11), Checked ? Theme.Accent : Theme.Track);
+        var knob = S(16);
+        using (var brush = new SolidBrush(Color.White))
+            graphics.FillEllipse(brush, Checked ? track.Right - knob - S(3) : track.X + S(3), track.Y + (track.Height - knob) / 2, knob, knob);
 
-        var width = (int)track.X - S(28);
-        Theme.DrawText(graphics, Text, Theme.Font(14 * ratio), new Rectangle(S(16), S(11), width, S(22)), Theme.Text);
-        Theme.DrawText(graphics, Detail, Theme.Font(12 * ratio), new Rectangle(S(16), S(34), width, S(20)), Theme.SubText);
+        if (Text != "")
+        {
+            var top = (Height - S(42)) / 2;
+            Theme.DrawText(graphics, Text, Theme.Font(14 * ratio), new Rectangle(S(4), top, (int)track.X - S(12), S(22)), Theme.Text);
+            Theme.DrawText(graphics, Detail, Theme.Font(12 * ratio), new Rectangle(S(4), top + S(22), (int)track.X - S(12), S(20)), Theme.SubText);
+        }
         if (!Focused || !ShowFocusCues) return;
-        using (var path = Theme.Round(RectangleF.Inflate(ClientRectangle, -S(1), -S(1)), S(6)))
+        using (var path = Theme.Round(RectangleF.Inflate(ClientRectangle, -S(1), -S(1)), S(8)))
         using (var pen = new Pen(Theme.Text, Math.Max(2, S(2)))) graphics.DrawPath(pen, path);
     }
 }
 
-// 아래쪽에 강조색 줄이 있는 입력 칸
+// 눌러서 하나를 고르는 버튼
+sealed class DropButton : FlatControl
+{
+    public string[] Options = new string[0];
+    public int Selected;
+    public Action<int> Picked;
+    readonly ContextMenuStrip menu = new ContextMenuStrip();
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        menu.Items.Clear();
+        for (var index = 0; index < Options.Length; index++)
+        {
+            var choice = index;
+            menu.Items.Add(new ToolStripMenuItem(Options[index], null, (sender, args) => BeginInvoke((Action)(() => Picked(choice)))) { Checked = index == Selected });
+        }
+        MenuRenderer.Apply(menu, Ratio);
+        menu.Show(this, new Point(0, Height + S(2)));
+    }
+
+    public void Show(string[] options, int selected)
+    {
+        Options = options;
+        Selected = selected;
+        Text = options[selected];
+        Invalidate();
+    }
+
+    protected override void Draw(Graphics graphics)
+    {
+        Theme.FillRound(graphics, ClientRectangle, S(8), Held ? Theme.Pressed : Hovered ? Theme.Hover : Theme.Card, Theme.Field, Math.Max(1, S(1)));
+        Theme.DrawText(graphics, Text, Theme.Font(13 * Ratio), new Rectangle(S(11), 0, Width - S(37), Height), Theme.Text);
+        Glyphs.Draw(graphics, Glyph.Chevron, new RectangleF(Width - S(24), (Height - S(16)) / 2f, S(16), S(16)), Theme.SubText);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) menu.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+// 글자 입력 칸
 sealed class InputBox : Panel
 {
     public readonly TextBox Field = new TextBox { BorderStyle = BorderStyle.None };
@@ -323,14 +405,8 @@ sealed class InputBox : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var ratio = (FindForm() as ModernForm)?.Ratio ?? 1;
-        e.Graphics.Clear(Theme.Back);
-        Theme.FillRound(e.Graphics, ClientRectangle, 4 * ratio, Theme.Card, Theme.Border, Math.Max(1, (int)ratio));
-        using (var clip = Theme.Round(ClientRectangle, 4 * ratio))
-        using (var brush = new SolidBrush(Theme.Accent))
-        {
-            e.Graphics.SetClip(clip);
-            e.Graphics.FillRectangle(brush, 0, Height - 2 * ratio, Width, 2 * ratio);
-        }
+        e.Graphics.Clear(Parent.BackColor);
+        Theme.FillRound(e.Graphics, ClientRectangle, 8 * ratio, Theme.Card, Theme.Field, Math.Max(1, (int)ratio));
     }
 }
 
@@ -348,7 +424,7 @@ sealed class RenameDialog : ModernForm
     {
         Text = title;
         MinimizeBox = false;
-        ShowInTaskbar = false;
+        TopMost = true;
         input.Field.Text = value;
         Controls.AddRange(new Control[] { input, save, cancel, hint });
         AcceptButton = save;
@@ -358,7 +434,7 @@ sealed class RenameDialog : ModernForm
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        if (Owner != null) CenterOn(Owner.Bounds);
+        CenterOn(Screen.FromPoint(Cursor.Position).WorkingArea);
     }
 
     protected override Size Arrange()

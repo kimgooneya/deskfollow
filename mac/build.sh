@@ -16,6 +16,7 @@ cat > $app/Contents/Info.plist <<P
 <key>CFBundleIconFile</key><string>app</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
+<key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 P

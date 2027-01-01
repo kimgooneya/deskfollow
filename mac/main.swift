@@ -337,7 +337,7 @@ enum LoginItem {
     }
 }
 
-// MARK: - 창과 메뉴가 함께 쓰는 상태
+// MARK: - 패널과 설정이 함께 쓰는 상태
 
 final class AppState: ObservableObject {
     struct Port: Identifiable {
@@ -352,13 +352,15 @@ final class AppState: ObservableObject {
     let codes = Ports.load()
     @Published private(set) var ports: [Port] = []
     @Published private(set) var current: UInt8?
-    @Published private(set) var status = ""
+    /// 이 포트로 바꾸는 중이다.
+    @Published private(set) var switching: UInt8?
+    @Published private(set) var monitorProblem = ""
     @Published private(set) var mouseProblem = ""
     /// 권한이 없어 마우스를 보내지 못했다. 자세한 안내는 설정에서만 보여 준다.
     @Published private(set) var mouseBlocked = false
     @Published private(set) var mousePermitted = Mouse.isPermitted
-    @Published var showsSettings = false
-    @Published private(set) var hasHidden = false
+    /// 다른 앱이 쓰고 있어 등록하지 못한 단축키
+    @Published var hotKeyProblem = ""
     @Published private(set) var startsAtLogin = LoginItem.isEnabled
     @Published private(set) var loginItemProblem = ""
     @Published var usesHotKeys = Ports.usesHotKeys {
@@ -368,6 +370,8 @@ final class AppState: ObservableObject {
         }
     }
     var onHotKeysChange = {}
+    /// 패널에서 누른 전환이 끝났다.
+    var onSwitched = {}
 
     private var check: DispatchWorkItem?
     private var poll: Timer?
@@ -435,7 +439,6 @@ final class AppState: ObservableObject {
         let keyboardPort = Ports.keyboardPort
         ports = codes.enumerated().filter { !hidden.contains($1) }.map { Port(id: $1, number: $0 + 1, name: Ports.name($1), mouseHost: Ports.mouseHost($1),
                  followsKeyboard: $1 == keyboardPort) }
-        hasHidden = !hidden.isEmpty
     }
 
     func refresh() {
@@ -457,34 +460,55 @@ final class AppState: ObservableObject {
 
     func refreshPermission() { mousePermitted = Mouse.isPermitted }
 
-    private func show(_ input: UInt8?) {
-        current = input
-        status = current.map { "현재 입력: \(Ports.name($0))" } ?? "모니터가 응답하지 않습니다."
+    /// 설정에서 확인할 것이 있으면 톱니바퀴에 점을 붙인다.
+    var needsAttention: Bool { needsPermission || !hotKeyProblem.isEmpty }
+
+    var problem: String {
+        [monitorProblem, mouseProblem, ports.isEmpty ? "보이는 포트가 없습니다. 설정에서 켜 주세요." : ""].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    func switchInput(to code: UInt8, withMouse: Bool = true) {
+    private func show(_ input: UInt8?) {
+        current = input
+        monitorProblem = input == nil ? "모니터가 응답하지 않습니다." : ""
+    }
+
+    /// 패널을 열 때 현재 입력을 다시 읽는다. 전환을 확인하는 중이면 그 결과를 기다린다.
+    func refreshUnlessSwitching() {
+        if check == nil { refresh() }
+    }
+
+    func switchInput(to code: UInt8, withMouse: Bool = true, fromPanel: Bool = false) {
+        check?.cancel()
+        check = nil
+        switching = nil
+        monitorProblem = ""
         mouseProblem = ""
         mouseBlocked = false
         guard Monitor.find()?.switchInput(to: Ports.writeCode(code)) == true else {
             NSSound.beep()
-            status = "모니터에 명령을 보내지 못했습니다."
+            monitorProblem = "모니터에 명령을 보내지 못했습니다."
             return
         }
-        status = "\(Ports.name(code))(으)로 전환하는 중…"
+        switching = code
         if withMouse { sendMouse(along: code) }
-        check?.cancel()
-        scheduleCheck(of: code, attemptsLeft: 4)
+        scheduleCheck(of: code, attemptsLeft: 4, fromPanel: fromPanel)
     }
 
     /// 모니터가 신호를 찾다가 되돌아올 수 있어 잠시 뒤에 실제 입력을 다시 읽는다. 전환 직후에는 답이 없을 때가 있어 몇 번 더 묻는다.
-    private func scheduleCheck(of code: UInt8, attemptsLeft: Int) {
+    private func scheduleCheck(of code: UInt8, attemptsLeft: Int, fromPanel: Bool) {
         let work = DispatchWorkItem { [self] in
             check = nil
             refresh()
+            if current == nil, attemptsLeft > 1 {
+                monitorProblem = ""
+                scheduleCheck(of: code, attemptsLeft: attemptsLeft - 1, fromPanel: fromPanel)
+                return
+            }
+            switching = nil
             if let current, current != code {
-                status = "\(Ports.name(code))(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다."
-            } else if current == nil, attemptsLeft > 1 {
-                scheduleCheck(of: code, attemptsLeft: attemptsLeft - 1)
+                monitorProblem = "\(Ports.name(code))(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다."
+            } else if current == code, fromPanel, mouseProblem.isEmpty {
+                onSwitched()
             }
         }
         check = work
@@ -515,15 +539,8 @@ final class AppState: ObservableObject {
         reloadPorts()
     }
 
-    func hide(_ code: UInt8) { setHidden(code, true) }
-
     func setHidden(_ code: UInt8, _ hidden: Bool) {
         if hidden { Ports.hidden.insert(code) } else { Ports.hidden.remove(code) }
-        reloadPorts()
-    }
-
-    func showAll() {
-        Ports.hidden = []
         reloadPorts()
     }
 
@@ -545,155 +562,376 @@ final class AppState: ObservableObject {
     }
 }
 
-// MARK: - 창
+// MARK: - 모양
 
-struct PortsView: View {
-    @ObservedObject var state: AppState
+/// 두 앱이 함께 쓰는 색(windows/Theme.cs와 같은 값). 시스템의 밝은/어두운 모드를 따른다.
+enum Theme {
+    static let back = color(0xF5F6F8, 0x1D1E22)
+    static let card = color(0xFFFFFF, 0x292B30)
+    static let hover = color(0xF1F2F5, 0x35383F)
+    static let pressed = color(0xE6E8ED, 0x3D4048)
+    static let border = color(0xE2E5EB, 0x3C3F47)
+    static let field = color(0xCDD2DB, 0x555963)
+    static let text = color(0x171A21, 0xF5F6F8)
+    static let subText = color(0x5C6370, 0xABB0BB)
+    static let accent = color(0x2B5FE3, 0x3D6EE8)
+    static let accentText = color(0x2B5FE3, 0x9DB9FF)
+    static let tint = color(0xE7EEFF, 0x2D3A5C)
+    static let badge = color(0xECEEF2, 0x3D4048)
+    static let track = color(0xA3AAB8, 0x6D7380)
+    static let warnBack = color(0xFFF3D6, 0x40351E)
+    static let warn = color(0x9A5B00, 0xFFC65C)
+    static let good = color(0x157A4A, 0x5CCB94)
+    static let dot = color(0xF08C00, 0xF08C00)
+
+    static let windowBack = nsColor(0xF5F6F8, 0x1D1E22)
+
+    private static func color(_ light: Int, _ dark: Int) -> Color { Color(nsColor: nsColor(light, dark)) }
+
+    private static func nsColor(_ light: Int, _ dark: Int) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(value >> 16) / 255, green: CGFloat(value >> 8 & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+        }
+    }
+}
+
+/// 누르는 동안과 마우스를 올렸을 때 배경을 바꾼다.
+struct HoverStyle: ButtonStyle {
+    var radius: CGFloat = 8
+    /// 올리지 않았을 때의 배경. 있으면 마우스를 올려도 바꾸지 않는다.
+    var fill: Color?
+    @State var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(fill ?? (configuration.isPressed ? Theme.pressed : hovered ? Theme.hover : .clear), in: .rect(cornerRadius: radius))
+            .contentShape(.rect)
+            .onHover { hovered = $0 }
+    }
+}
+
+struct WarningBar: View {
+    let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                Text(state.status).font(.headline).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button { state.showsSettings = true } label: {
-                    Image(systemName: "gearshape").font(.title3)
-                        .overlay(alignment: .topTrailing) {
-                            if state.needsPermission { Circle().fill(.orange).frame(width: 7, height: 7).offset(x: 2, y: -2) }
-                        }
-                }
-                .buttonStyle(.plain)
-                .help(state.needsPermission ? "설정 (권한 확인 필요)" : "설정")
-                .accessibilityLabel(state.needsPermission ? "설정, 권한 확인 필요" : "설정")
-            }
-            if !state.mouseProblem.isEmpty {
-                Text(state.mouseProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-            }
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                ForEach(state.ports) { port in
-                    let isCurrent = port.id == state.current
-                    Button { state.switchInput(to: port.id) } label: {
-                        VStack(spacing: 4) {
-                            Text(port.name).font(.title3.weight(.semibold)).lineLimit(1)
-                            Text(Ports.defaultName(port.id) + (state.usesHotKeys ? "  ⌃⌥⇧\(port.number)" : "") + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
-                                .font(.caption).opacity(0.75)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 64)
-                        .foregroundStyle(isCurrent ? Color.white : Color.primary)
-                        .background(isCurrent ? Color.accentColor : Color.primary.opacity(0.08), in: .rect(cornerRadius: 10))
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("이름 바꾸기…") { state.rename(port.id) }
-                        Picker("함께 보낼 마우스 번호", selection: Binding(get: { port.mouseHost }, set: { state.setMouseHost(port.id, to: $0) })) {
-                            Text("보내지 않음").tag(0)
-                            ForEach(1...3, id: \.self) { Text("\($0)번").tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        Toggle("키보드가 연결되면 이 포트로 (이 컴퓨터의 포트)", isOn: Binding(
-                            get: { port.followsKeyboard }, set: { state.setKeyboardPort($0 ? port.id : nil) }))
-                        Button("이 포트 숨기기") { state.hide(port.id) }
-                    }
-                }
-            }
-            HStack {
-                Text("오른쪽 클릭: 이름, 마우스, 키보드, 숨기기").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if state.hasHidden { Button("숨긴 포트 모두 보기") { state.showAll() }.controlSize(.small) }
-            }
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warn)
+            Text(text).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-        .padding(18)
-        .frame(width: 400)
-        .sheet(isPresented: $state.showsSettings) { SettingsView(state: state) }
+        .font(.system(size: 13))
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(Theme.warnBack, in: .rect(cornerRadius: 10))
     }
+}
+
+/// 글이 왼쪽, 스위치가 오른쪽
+struct SwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 12) {
+                configuration.label
+                Capsule().fill(configuration.isOn ? Theme.accent : Theme.track).frame(width: 38, height: 22)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(.white).frame(width: 16, height: 16).padding(3) }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+/// 눌러서 하나를 고르는 버튼
+struct DropMenu<Value: Hashable>: View {
+    let title: String
+    let options: [(value: Value, name: String)]
+    @Binding var selection: Value
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.value) { Text($0.name).tag($0.value) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(options.first { $0.value == selection }?.name ?? "").font(.system(size: 13)).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.subText)
+            }
+            .padding(.leading, 11).padding(.trailing, 9)
+            .frame(width: 112, height: 30)
+            .background(Theme.card, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.field) }
+            .contentShape(.rect)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(title)
+    }
+}
+
+// MARK: - 패널
+
+/// 트레이 아이콘을 누르면 열리는 패널의 내용
+struct PanelView: View {
+    @ObservedObject var state: AppState
+    let openSettings: () -> Void
+    let rename: (UInt8) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !state.problem.isEmpty { WarningBar(text: state.problem).padding(.bottom, 6) }
+            ForEach(state.ports) { PortRow(state: state, port: $0, rename: rename) }
+            Theme.border.frame(height: 1).padding(.top, 6)
+            HStack {
+                Text(state.usesHotKeys ? "⌃⌥⇧ + 숫자" : "").font(.system(size: 12)).foregroundStyle(Theme.subText)
+                Spacer()
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 16)).foregroundStyle(Theme.text).frame(width: 36, height: 36)
+                        .overlay(alignment: .topTrailing) {
+                            if state.needsAttention { Circle().fill(Theme.dot).frame(width: 7, height: 7).padding(5) }
+                        }
+                }
+                .buttonStyle(HoverStyle())
+                .keyboardShortcut(",")
+                .help(state.needsAttention ? "설정 (확인 필요)" : "설정")
+                .accessibilityLabel(state.needsAttention ? "설정, 확인 필요" : "설정")
+            }
+            .padding(.leading, 10).padding(.trailing, 6).padding(.top, 4)
+        }
+        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
+        .frame(width: 320)
+        .background(Theme.card, in: .rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.border) }
+    }
+}
+
+/// 포트 하나. 왼쪽은 단축키 숫자. 오른쪽의 ⋯를 누르거나 오른쪽 클릭하면 메뉴가 나온다.
+struct PortRow: View {
+    @ObservedObject var state: AppState
+    let port: AppState.Port
+    let rename: (UInt8) -> Void
+
+    private var isCurrent: Bool { port.id == state.current }
+
+    private var detail: String {
+        if port.id == state.switching { return "전환하는 중…" }
+        return [port.name == Ports.defaultName(port.id) ? "" : Ports.defaultName(port.id),
+                port.mouseHost == 0 ? "" : "마우스 \(port.mouseHost)번",
+                port.followsKeyboard ? "이 컴퓨터" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Button { state.switchInput(to: port.id, fromPanel: true) } label: {
+            HStack(spacing: 12) {
+                Text("\(port.number)").font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(isCurrent ? .white : Theme.text)
+                    .frame(width: 28, height: 28)
+                    .background(isCurrent ? Theme.accent : Theme.badge, in: .rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(port.name).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+                    if !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.subText) }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                if isCurrent { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentText) }
+            }
+            .padding(.leading, 10).padding(.trailing, 46)
+            .frame(height: 54)
+        }
+        .buttonStyle(HoverStyle(radius: 10, fill: isCurrent ? Theme.tint : nil))
+        .accessibilityValue(isCurrent ? "현재 입력" : "")
+        .overlay(alignment: .trailing) {
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Theme.subText).frame(width: 30, height: 30)
+            }
+            .menuStyle(.button).buttonStyle(HoverStyle()).menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.trailing, 8)
+            .accessibilityLabel("\(port.name) 더 보기")
+        }
+        .contextMenu { menuItems }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button("이름 바꾸기…") { rename(port.id) }
+        Picker("함께 보낼 마우스 번호", selection: Binding(get: { port.mouseHost }, set: { state.setMouseHost(port.id, to: $0) })) {
+            Text("보내지 않음").tag(0)
+            ForEach(1...3, id: \.self) { Text("\($0)번").tag($0) }
+        }
+        .pickerStyle(.menu)
+        Toggle("이 컴퓨터의 포트", isOn: Binding(get: { port.followsKeyboard }, set: { state.setKeyboardPort($0 ? port.id : nil) }))
+        Button("이 포트 숨기기") { state.setHidden(port.id, true) }
+    }
+}
+
+/// 제목 표시줄이 없어도 키보드를 받는 창. 다른 앱을 앞에서 밀어내지 않는다.
+final class TrayPanel: NSPanel {
+    init(content: some View) {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        contentViewController = NSHostingController(rootView: content)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
+    override func performClose(_ sender: Any?) { close() }
 }
 
 // MARK: - 설정
 
 struct SettingsView: View {
     @ObservedObject var state: AppState
+    let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("설정").font(.title2.weight(.semibold))
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle("로그인할 때 자동 실행", isOn: Binding(get: { state.startsAtLogin }, set: { state.setStartsAtLogin($0) }))
-                if !state.loginItemProblem.isEmpty {
-                    Text(state.loginItemProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            heading("일반")
+            card {
+                Toggle(isOn: Binding(get: { state.startsAtLogin }, set: { state.setStartsAtLogin($0) })) {
+                    row("컴퓨터를 켜면 자동 실행", "로그인하면 창 없이 실행합니다.")
                 }
-                Toggle("단축키로 포트 전환 (⌃⌥⇧ + 숫자)", isOn: $state.usesHotKeys)
+                .frame(height: 60)
+                .overlay(alignment: .bottom) { line }
+                Toggle(isOn: $state.usesHotKeys) { row("단축키로 포트 전환", "⌃⌥⇧ + 숫자") }
+                    .frame(height: 60)
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("마우스 권한").font(.headline)
-                if state.mousePermitted {
-                    Label("입력 모니터링이 허용되어 있습니다.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else {
-                    Text("마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요.")
-                        .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    Button("시스템 설정 열기") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-                    }
+            ForEach([state.loginItemProblem, state.hotKeyProblem].filter { !$0.isEmpty }, id: \.self) { WarningBar(text: $0) }
+            heading("포트")
+            card {
+                HStack(spacing: 12) {
+                    Text("이름")
+                    Spacer()
+                    Text("함께 보낼 마우스").frame(width: 112, alignment: .leading)
+                    Text("보이기").frame(width: 46, alignment: .trailing)
                 }
+                .font(.system(size: 12)).foregroundStyle(Theme.subText)
+                .frame(height: 34)
+                ForEach(state.codes, id: \.self) { code in
+                    HStack(spacing: 12) {
+                        Text(Ports.name(code)).font(.system(size: 14)).lineLimit(1)
+                        Spacer()
+                        DropMenu(title: "\(Ports.name(code)), 함께 보낼 마우스", options: [(0, "보내지 않음"), (1, "1번"), (2, "2번"), (3, "3번")],
+                                 selection: Binding(get: { Ports.mouseHost(code) }, set: { state.setMouseHost(code, to: $0) }))
+                        Toggle(isOn: Binding(get: { !Ports.hidden.contains(code) }, set: { state.setHidden(code, !$0) })) { Color.clear.frame(width: 0, height: 22) }
+                            .frame(width: 46, alignment: .trailing)
+                            .accessibilityLabel("\(Ports.name(code)) 보이기")
+                    }
+                    .frame(height: 45)
+                    .overlay(alignment: .top) { line }
+                }
+                HStack(spacing: 12) {
+                    row("이 컴퓨터의 포트", "키보드가 넘어오면 이 포트로 바꿉니다.")
+                    DropMenu(title: "이 컴퓨터의 포트", options: [(UInt8?.none, "지정 안 함")] + state.codes.map { (UInt8?.some($0), Ports.name($0)) },
+                             selection: Binding(get: { Ports.keyboardPort }, set: { state.setKeyboardPort($0) }))
+                }
+                .frame(height: 60)
+                .overlay(alignment: .top) { line }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("포트").font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                    GridRow {
-                        Text("이름")
-                        Text("함께 보낼 마우스")
-                        Text("보이기")
+            heading("마우스 권한")
+            if state.mousePermitted {
+                card {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.good)
+                        Text("입력 모니터링이 허용되어 있습니다.").font(.system(size: 13))
+                        Spacer()
                     }
-                    .font(.caption).foregroundStyle(.secondary)
-                    ForEach(state.codes, id: \.self) { code in
-                        GridRow {
-                            Text(Ports.name(code)).lineLimit(1)
-                            Picker("함께 보낼 마우스", selection: Binding(get: { Ports.mouseHost(code) }, set: { state.setMouseHost(code, to: $0) })) {
-                                Text("보내지 않음").tag(0)
-                                ForEach(1...3, id: \.self) { Text("\($0)번").tag($0) }
-                            }
-                            .labelsHidden().fixedSize()
-                            Toggle("보이기", isOn: Binding(get: { !Ports.hidden.contains(code) }, set: { state.setHidden(code, !$0) })).labelsHidden()
-                        }
-                    }
+                    .frame(height: 42)
                 }
-                Picker("이 컴퓨터의 포트", selection: Binding(get: { Ports.keyboardPort }, set: { state.setKeyboardPort($0) })) {
-                    Text("지정 안 함").tag(UInt8?.none)
-                    ForEach(state.codes, id: \.self) { Text(Ports.name($0)).tag(UInt8?.some($0)) }
+            } else {
+                WarningBar(text: "마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요.")
+                Button {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+                } label: {
+                    Text("시스템 설정 열기").font(.system(size: 14)).padding(.horizontal, 16).frame(height: 34)
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.field) }
                 }
-                .fixedSize()
-                Text("키보드가 이 컴퓨터에 연결되면 모니터를 이 포트로 불러옵니다.").font(.caption).foregroundStyle(.secondary)
+                .buttonStyle(HoverStyle())
             }
             HStack {
+                Text("MonitorSwitch \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.system(size: 12)).foregroundStyle(Theme.subText)
+                    .padding(.leading, 2)
                 Spacer()
-                Button("완료") { state.showsSettings = false }.keyboardShortcut(.defaultAction)
+                Button(action: close) {
+                    Text("완료").font(.system(size: 14, weight: .medium)).foregroundStyle(.white).frame(width: 76, height: 34)
+                }
+                .buttonStyle(HoverStyle(fill: Theme.accent))
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 380)
-        .onAppear {
-            state.refreshPermission()
-            state.refreshLoginItem()
+        .toggleStyle(SwitchStyle())
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
+        .frame(width: 430)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Theme.back)
+        .onExitCommand(perform: close)
+    }
+
+    private var line: some View { Theme.border.frame(height: 1).padding(.horizontal, -14) }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.subText).padding(.leading, 2).padding(.bottom, -4)
+    }
+
+    private func row(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 14))
+            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.subText)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0, content: content)
+            .padding(.horizontal, 14)
+            .background(Theme.card)
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border) }
     }
 }
 
 // MARK: - 앱
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let state = AppState()
     private var hotKeys: [EventHotKeyRef?] = []
-    private lazy var window: NSWindow = {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: PortsView(state: state)))
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        window.title = "모니터 입력 전환 \(version)"
+    private var outsideClicks: Any?
+    private var panelClosedAt = Date.distantPast
+    /// 패널의 위쪽 가운데. 경고가 생겨 높이가 바뀌어도 위쪽을 그대로 둔다.
+    private var panelTop = NSPoint.zero
+
+    private lazy var panel: TrayPanel = {
+        let panel = TrayPanel(content: PanelView(state: state, openSettings: { [unowned self] in showSettings() }, rename: { [unowned self] in rename($0) }))
+        panel.delegate = self
+        return panel
+    }()
+
+    private lazy var settings: NSWindow = {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state, close: { [unowned self] in settings.close() })))
+        window.title = "설정"
         window.styleMask = [.titled, .closable, .miniaturizable]
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = Theme.windowBack
         window.isReleasedWhenClosed = false
-        window.delegate = self
         window.center()
         return window
+    }()
+
+    private lazy var trayMenu: NSMenu = {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "")
+        return menu
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -708,66 +946,119 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         icon?.isTemplate = true
         icon?.accessibilityDescription = "모니터 입력 전환"
         statusItem.button?.image = icon
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusItem.button?.toolTip = "모니터 입력 전환"
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(clickTray)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         NSApp.mainMenu = makeMainMenu()
         installHotKeyHandler()
         registerHotKeys()
         state.onHotKeysChange = { [unowned self] in registerHotKeys() }
+        state.onSwitched = { [unowned self] in panel.close() }
         state.watchKeyboard()
         state.watchMonitor()
         LoginItem.enableAfterInstall()
         state.refreshLoginItem()
-        if launchedAtLogin { state.refresh() } else { showWindow() }
+        // 메뉴 막대에 아이콘이 자리 잡은 뒤에 그 아래에 연다.
+        if launchedAtLogin { state.refresh() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in showPanel() } }
     }
 
-    /// 이미 실행 중일 때 앱이나 Dock 아이콘을 다시 누르면 창을 연다.
+    /// 이미 실행 중일 때 앱을 다시 열면 패널을 연다.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        showWindow()
+        showPanel()
         return false
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { state.refresh() }
-
-    /// 시스템 설정에서 권한이나 로그인 항목을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
+    /// 시스템 설정에서 권한이나 로그인 항목을 바꾸고 돌아왔을 때 설정의 표시를 고친다.
     func applicationDidBecomeActive(_ notification: Notification) {
         state.refreshPermission()
         state.refreshLoginItem()
     }
 
-    /// 설정 모달이 열려 있어도 앱을 종료할 수 있게 한다.
-    func windowWillBeginSheet(_ notification: Notification) {
-        DispatchQueue.main.async { [self] in window.attachedSheet?.preventsApplicationTerminationWhenModal = false }
+    /// 왼쪽 클릭은 패널, 오른쪽 클릭은 메뉴를 연다.
+    @objc private func clickTray() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true {
+            panel.close()
+            statusItem.menu = trayMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        } else if panel.isVisible {
+            panel.close()
+        } else if Date().timeIntervalSince(panelClosedAt) > 0.25 {
+            // 아이콘을 누르면서 패널이 먼저 닫혔다면 닫으려고 누른 것이다.
+            showPanel()
+        }
     }
 
-    @objc private func showWindow() {
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    @objc private func showSettings() {
-        showWindow()
-        state.showsSettings = true
-    }
-
-    /// 창 없이 전환했을 때 마우스를 못 보냈으면 이유를 창으로, 권한 문제면 설정 모달로 알린다. 외장 모니터는 이미 넘어갔을 수 있어 내장 화면에 띄운다.
-    private func switchWithoutWindow(to code: UInt8) {
-        state.switchInput(to: code)
-        guard !state.mouseProblem.isEmpty else { return }
+    /// 트레이 아이콘 아래에 연다. onBuiltIn이면 내장 화면에 연다. 외장 모니터는 이미 다른 컴퓨터로 넘어갔을 수 있다.
+    private func showPanel(onBuiltIn: Bool = false) {
+        let icon = statusItem.button?.window
         let builtIn = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map { CGDisplayIsBuiltin($0) != 0 } ?? false
         }
-        if let area = builtIn?.visibleFrame {
-            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2))
+        guard let screen = (onBuiltIn ? builtIn : nil) ?? icon?.screen ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
+        // 아이콘이 이 화면에 없으면(자리가 모자라 가려졌을 때 등) 오른쪽 위에 연다.
+        let x = icon.flatMap { $0.screen == screen ? $0.frame.midX : nil } ?? area.maxX
+        panelTop = NSPoint(x: x, y: area.maxY - 8)
+        placePanel(in: area)
+        panel.makeKeyAndOrderFront(nil)
+        if outsideClicks == nil {
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.panel.close() }
         }
-        if state.mouseBlocked { showSettings() } else { showWindow() }
+        // 모니터가 늦게 답해도 패널은 바로 보이게 한다.
+        DispatchQueue.main.async { [self] in
+            state.refreshPermission()
+            state.refreshUnlessSwitching()
+        }
     }
 
+    private func placePanel(in area: NSRect) {
+        let width = panel.frame.width
+        panelTop.x = max(area.minX + 10 + width / 2, min(panelTop.x, area.maxX - 10 - width / 2))
+        panel.setFrameTopLeftPoint(NSPoint(x: panelTop.x - width / 2, y: panelTop.y))
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        panel.setFrameTopLeftPoint(NSPoint(x: panelTop.x - panel.frame.width / 2, y: panelTop.y))
+        panel.invalidateShadow()
+    }
+
+    func windowDidResignKey(_ notification: Notification) { panel.close() }
+
+    func windowWillClose(_ notification: Notification) {
+        panelClosedAt = Date()
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+    }
+
+    @objc private func showSettings() {
+        panel.close()
+        state.refreshPermission()
+        state.refreshLoginItem()
+        NSApp.activate()
+        settings.deminiaturize(nil)
+        settings.makeKeyAndOrderFront(nil)
+    }
+
+    private func rename(_ code: UInt8) {
+        panel.close()
+        state.rename(code)
+        showPanel()
+    }
+
+    /// 단축키로 바꿀 때는 패널이 없으므로, 마우스를 못 보냈을 때만 이유를 보여 준다. 권한 문제면 설정을 연다.
+    private func switchByHotKey(to code: UInt8) {
+        state.switchInput(to: code)
+        if state.mouseBlocked { showSettings() } else if !state.mouseProblem.isEmpty { showPanel(onBuiltIn: true) }
+    }
+
+    /// 메뉴 막대에는 나오지 않지만 단축키가 동작하려면 있어야 한다.
     private func makeMainMenu() -> NSMenu {
         let app = NSMenu()
         app.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: ",").target = self
-        app.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        app.addItem(withTitle: "닫기", action: #selector(NSWindow.performClose), keyEquivalent: "w")
         app.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let edit = NSMenu(title: "편집")
         edit.addItem(withTitle: "오려두기", action: #selector(NSText.cut), keyEquivalent: "x")
@@ -787,6 +1078,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func registerHotKeys() {
         hotKeys.forEach { if let key = $0 { UnregisterEventHotKey(key) } }
         hotKeys = []
+        var failed: [String] = []
+        defer { state.hotKeyProblem = failed.isEmpty ? "" : "다른 앱이 사용 중인 단축키: " + failed.joined(separator: ", ") }
         guard state.usesHotKeys else { return }
         let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
         for (index, key) in keys.prefix(state.codes.count).enumerated() {
@@ -794,7 +1087,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let status = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | shiftKey),
                                              EventHotKeyID(signature: 0x4D495357, id: UInt32(index)),
                                              GetApplicationEventTarget(), 0, &ref)
-            if status != noErr { log.error("단축키 \(index + 1) 등록 실패: \(status)") }
+            if status != noErr {
+                log.error("단축키 \(index + 1) 등록 실패: \(status)")
+                failed.append("⌃⌥⇧\(index + 1)")
+            }
             hotKeys.append(ref)
         }
     }
@@ -807,33 +1103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             let app = Unmanaged<AppDelegate>.fromOpaque(context!).takeUnretainedValue()
             // 숨긴 포트의 단축키는 무시한다.
-            if let port = app.state.ports.first(where: { $0.number == Int(id.id) + 1 }) { app.switchWithoutWindow(to: port.id) }
+            if let port = app.state.ports.first(where: { $0.number == Int(id.id) + 1 }) { app.switchByHotKey(to: port.id) }
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), nil)
     }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        state.refresh()
-        if state.current == nil {
-            menu.addItem(withTitle: "모니터가 응답하지 않음", action: nil, keyEquivalent: "")
-            menu.addItem(.separator())
-        }
-        for port in state.ports {
-            let item = NSMenuItem(title: port.name + (port.mouseHost == 0 ? "" : "  (마우스 \(port.mouseHost))"), action: #selector(pickPort), keyEquivalent: state.usesHotKeys && port.number <= 9 ? "\(port.number)" : "")
-            item.keyEquivalentModifierMask = [.control, .option, .shift]
-            item.target = self
-            item.tag = Int(port.id)
-            item.state = port.id == state.current ? .on : .off
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "창 열기", action: #selector(showWindow), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "")
-    }
-
-    @objc private func pickPort(_ item: NSMenuItem) { switchWithoutWindow(to: UInt8(item.tag)) }
 }
 
 // MARK: - 시작점: 인자가 있으면 명령줄 도구, 없으면 앱
@@ -852,6 +1125,6 @@ if arguments.count == 2, arguments[1] == "list" {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.regular)
+    app.setActivationPolicy(.accessory)
     app.run()
 }
