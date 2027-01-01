@@ -1,0 +1,602 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+
+// DDC/CI
+static class Monitor
+{
+    const byte InputSource = 0x60;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+    struct PhysicalMonitor
+    {
+        public IntPtr Handle;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+    }
+
+    delegate bool MonitorEnumProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
+    [DllImport("dxva2.dll")] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr monitor, out uint count);
+    [DllImport("dxva2.dll", CharSet = CharSet.Unicode)] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr monitor, uint count, [Out] PhysicalMonitor[] monitors);
+    [DllImport("dxva2.dll")] static extern bool DestroyPhysicalMonitor(IntPtr handle);
+    [DllImport("dxva2.dll")] static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr handle, byte code, IntPtr type, out uint current, out uint maximum);
+    [DllImport("dxva2.dll")] static extern bool SetVCPFeature(IntPtr handle, byte code, uint value);
+    [DllImport("dxva2.dll")] static extern bool GetCapabilitiesStringLength(IntPtr handle, out uint length);
+    [DllImport("dxva2.dll", CharSet = CharSet.Ansi)] static extern bool CapabilitiesRequestAndCapabilitiesReply(IntPtr handle, StringBuilder text, uint length);
+
+    // 입력 값을 답하는 첫 번째 모니터에 action을 실행한다. 노트북 내장 화면은 답하지 않아 건너뛴다.
+    static T WithMonitor<T>(Func<IntPtr, byte, T> action, T fallback)
+    {
+        var screens = new List<IntPtr>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (screen, dc, rect, data) => { screens.Add(screen); return true; }, IntPtr.Zero);
+        foreach (var screen in screens)
+        {
+            if (!GetNumberOfPhysicalMonitorsFromHMONITOR(screen, out var count) || count == 0) continue;
+            var monitors = new PhysicalMonitor[count];
+            if (!GetPhysicalMonitorsFromHMONITOR(screen, count, monitors)) continue;
+            try
+            {
+                foreach (var monitor in monitors)
+                    for (var attempt = 0; attempt < 3; attempt++)
+                        if (GetVCPFeatureAndVCPFeatureReply(monitor.Handle, InputSource, IntPtr.Zero, out var current, out _))
+                            return action(monitor.Handle, (byte)current);
+            }
+            finally
+            {
+                foreach (var monitor in monitors) DestroyPhysicalMonitor(monitor.Handle);
+            }
+        }
+        return fallback;
+    }
+
+    public static byte? CurrentInput() => WithMonitor<byte?>((handle, current) => current, null);
+
+    public static bool SwitchInput(byte code) => WithMonitor((handle, current) => SetVCPFeature(handle, InputSource, code), false);
+
+    // 모니터가 스스로 알려 주는 입력 코드 목록, 예: "60(0F 10 11 12)".
+    public static byte[] SupportedInputs() => WithMonitor((handle, current) =>
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (!GetCapabilitiesStringLength(handle, out var length)) continue;
+            var text = new StringBuilder((int)length);
+            if (!CapabilitiesRequestAndCapabilitiesReply(handle, text, length)) continue;
+            var match = Regex.Match(text.ToString(), @"[\s(]60\(([0-9A-Fa-f ]+)\)");
+            if (match.Success)
+                return match.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(code => Convert.ToByte(code, 16)).ToArray();
+        }
+        return null;
+    }, null);
+}
+
+// 마우스 (Logitech MX Master 3, 블루투스 직접 연결). 지금 연결된 컴퓨터에서만 다른 번호로 보낼 수 있다.
+static class Mouse
+{
+    public enum SendResult { Sent, AlreadyThere, NotHere, Failed }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct InterfaceData { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Attributes { public int Size; public ushort VendorId; public ushort ProductId; public ushort Version; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Caps
+    {
+        public ushort Usage, UsagePage, InputLength, OutputLength, FeatureLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 27)] public ushort[] Rest;
+    }
+
+    [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
+    [DllImport("hid.dll")] static extern bool HidD_GetAttributes(SafeFileHandle device, ref Attributes attributes);
+    [DllImport("hid.dll")] static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+    [DllImport("hid.dll")] static extern bool HidD_FreePreparsedData(IntPtr data);
+    [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr data, out Caps caps);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr window, int flags);
+    [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr device, ref Guid guid, int index, ref InterfaceData data);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int needed, IntPtr device);
+    [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+
+    static List<string> DevicePaths()
+    {
+        const int present = 0x2, deviceInterface = 0x10;
+        var paths = new List<string>();
+        HidD_GetHidGuid(out var guid);
+        var set = SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero, present | deviceInterface);
+        var data = new InterfaceData { Size = Marshal.SizeOf(typeof(InterfaceData)) };
+        for (var index = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, index, ref data); index++)
+        {
+            SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out var size, IntPtr.Zero);
+            var detail = Marshal.AllocHGlobal(size);
+            // SP_DEVICE_INTERFACE_DETAIL_DATA_W의 cbSize는 64비트에서 8, 32비트에서 6이다.
+            Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);
+            if (SetupDiGetDeviceInterfaceDetail(set, ref data, detail, size, out _, IntPtr.Zero))
+                paths.Add(Marshal.PtrToStringUni(detail + 4));
+            Marshal.FreeHGlobal(detail);
+        }
+        SetupDiDestroyDeviceInfoList(set);
+        return paths;
+    }
+
+    // Windows는 마우스의 기능별로 장치를 나눠 보여 준다. 그중 제조사 명령용(0xFF43/0x0202)만 연다.
+    static FileStream Open()
+    {
+        const uint readWrite = 0xC0000000, shareReadWrite = 3, openExisting = 3, overlapped = 0x40000000;
+        foreach (var path in DevicePaths())
+        {
+            var handle = CreateFile(path, readWrite, shareReadWrite, IntPtr.Zero, openExisting, overlapped, IntPtr.Zero);
+            if (!handle.IsInvalid && IsCommandChannel(handle)) return new FileStream(handle, FileAccess.ReadWrite, 1, true);
+            handle.Dispose();
+        }
+        return null;
+    }
+
+    static bool IsCommandChannel(SafeFileHandle handle)
+    {
+        var attributes = new Attributes { Size = Marshal.SizeOf(typeof(Attributes)) };
+        if (!HidD_GetAttributes(handle, ref attributes) || attributes.VendorId != 0x046D || attributes.ProductId != 0xB023) return false;
+        if (!HidD_GetPreparsedData(handle, out var data)) return false;
+        HidP_GetCaps(data, out var caps);
+        HidD_FreePreparsedData(data);
+        return caps.UsagePage == 0xFF43 && caps.Usage == 0x0202;
+    }
+
+    // HID++ 2.0 메시지
+    static void Send(FileStream device, byte feature, byte function, params byte[] arguments)
+    {
+        var report = new byte[20];
+        report[0] = 0x11;
+        report[1] = 0xFF;
+        report[2] = feature;
+        report[3] = (byte)(function << 4 | 0x0B);
+        arguments.CopyTo(report, 4);
+        if (!device.WriteAsync(report, 0, report.Length).Wait(1000)) throw new IOException("쓰기 시간 초과");
+    }
+
+    static byte[] Ask(FileStream device, byte feature, byte function, params byte[] arguments)
+    {
+        Send(device, feature, function, arguments);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 2000)
+        {
+            var reply = new byte[20];
+            var read = device.ReadAsync(reply, 0, reply.Length);
+            if (!read.Wait(2000)) break;
+            // 0x0B는 우리가 보낸 요청의 표시. 다른 프로그램(Logi Options+)의 응답은 거른다.
+            if (reply[0] == 0x11 && reply[2] == feature && reply[3] == (byte)(function << 4 | 0x0B)) return reply.Skip(4).ToArray();
+        }
+        throw new IOException("마우스가 응답하지 않음");
+    }
+
+    public static SendResult SendTo(int host)
+    {
+        try
+        {
+            using (var device = Open())
+            {
+                if (device == null) return SendResult.NotHere;
+                var feature = Ask(device, 0, 0, 0x18, 0x14)[0]; // CHANGE_HOST
+                if (feature == 0) return SendResult.Failed;
+                if (Ask(device, feature, 0)[1] == host - 1) return SendResult.AlreadyThere;
+                Send(device, feature, 1, (byte)(host - 1));
+                return SendResult.Sent;
+            }
+        }
+        catch (Exception error) when (error is IOException || error is AggregateException)
+        {
+            return SendResult.Failed;
+        }
+    }
+}
+
+// 이 컴퓨터에서 실제 키보드의 키가 눌리면 알려 준다. 블루투스, USB 동글, 유선을 가리지 않는다.
+// 동글은 키보드가 다른 기기로 가도 꽂힌 채라서 연결 여부로는 알 수 없다. 머리말만 받으므로 어떤 키인지는 읽지 않는다.
+sealed class KeyboardWatcher : NativeWindow
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct RawInputDevice { public ushort UsagePage, Usage; public uint Flags; public IntPtr Window; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RawInputHeader { public uint Type, Size; public IntPtr Device, WParam; }
+
+    [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint command, out RawInputHeader header, ref uint size, uint headerSize);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint GetRawInputDeviceInfo(IntPtr device, uint command, StringBuilder name, ref uint size);
+
+    readonly Dictionary<IntPtr, bool> isKeyboard = new Dictionary<IntPtr, bool>();
+    readonly Action keyPressed;
+
+    public KeyboardWatcher(Action keyPressed)
+    {
+        this.keyPressed = keyPressed;
+        CreateHandle(new CreateParams());
+        const uint inputSink = 0x100; // 다른 프로그램을 쓰는 중에도 받는다.
+        var keyboard = new RawInputDevice { UsagePage = 1, Usage = 6, Flags = inputSink, Window = Handle };
+        RegisterRawInputDevices(new[] { keyboard }, 1, (uint)Marshal.SizeOf(typeof(RawInputDevice)));
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        const int wmInput = 0x00FF;
+        const uint headerOnly = 0x10000005;
+        if (message.Msg == wmInput)
+        {
+            var size = (uint)Marshal.SizeOf(typeof(RawInputHeader));
+            var result = GetRawInputData(message.LParam, headerOnly, out var header, ref size, size);
+            if (result != uint.MaxValue && IsKeyboard(header.Device)) keyPressed();
+        }
+        base.WndProc(ref message);
+    }
+
+    // 프로그램이 만든 입력(장치 없음)과, 버튼을 키 입력으로 보내는 MX Master 3은 뺀다.
+    bool IsKeyboard(IntPtr device)
+    {
+        if (device == IntPtr.Zero) return false;
+        if (isKeyboard.TryGetValue(device, out var known)) return known;
+        const uint deviceName = 0x20000007;
+        var size = 512u;
+        var name = new StringBuilder((int)size);
+        GetRawInputDeviceInfo(device, deviceName, name, ref size);
+        return isKeyboard[device] = name.ToString().IndexOf("pid&b023", StringComparison.OrdinalIgnoreCase) < 0;
+    }
+}
+
+// 포트 목록과 이름
+static class Ports
+{
+    const string Key = @"HKEY_CURRENT_USER\Software\MonitorSwitch";
+    static readonly (byte Code, string Name)[] Standard =
+        { (0x0F, "DP 1"), (0x10, "DP 2"), (0x11, "HDMI 1"), (0x12, "HDMI 2") };
+
+    // 모니터가 알려 준 목록은 저장해 두고 다시 쓴다. 알려 주지 않으면 표준 포트를 보여 준다.
+    public static byte[] Load()
+    {
+        if (Registry.GetValue(Key, "ports", null) is byte[] saved && saved.Length > 0) return saved;
+        var standard = Standard.Select(port => port.Code).ToArray();
+        var inputs = Monitor.SupportedInputs();
+        if (inputs == null) return standard;
+        var codes = standard.Intersect(inputs).Concat(inputs.Except(standard)).ToArray();
+        Registry.SetValue(Key, "ports", codes, RegistryValueKind.Binary);
+        return codes;
+    }
+
+    public static string DefaultName(byte code) =>
+        Standard.FirstOrDefault(port => port.Code == code).Name ?? $"기타 입력 0x{code:X2}";
+
+    // 전환할 때 보낼 번호. DX320UHD60은 HDMI 1을 0x11로 알려 주지만 0x12를 받아야 HDMI 1로 간다(0x11은 DP 1로 감).
+    public static byte WriteCode(byte code) => code == 0x11 ? (byte)0x12 : code;
+
+    public static string Name(byte code) =>
+        Registry.GetValue(Key, $"name.{code}", null) is string name && name != "" ? name : DefaultName(code);
+
+    public static void Rename(byte code, string name) => Registry.SetValue(Key, $"name.{code}", name);
+
+    // 이 포트로 전환할 때 마우스를 보낼 번호(1~3). 0이면 보내지 않는다.
+    public static int MouseHost(byte code) => Registry.GetValue(Key, $"mouse.{code}", 0) as int? ?? 0;
+
+    public static void SetMouseHost(byte code, int host) => Registry.SetValue(Key, $"mouse.{code}", host);
+
+    // 이 컴퓨터에서 키보드를 쓰면 모니터를 불러올 포트. 이 컴퓨터가 꽂힌 포트이며, 없으면 키보드를 따라가지 않는다.
+    public static byte? KeyboardPort
+    {
+        get => Registry.GetValue(Key, "keyboardPort", 0) is int code && code != 0 ? (byte?)code : null;
+        set => Registry.SetValue(Key, "keyboardPort", (int)(value ?? 0));
+    }
+
+    public static byte[] Hidden
+    {
+        get => Registry.GetValue(Key, "hidden", null) as byte[] ?? new byte[0];
+        set => Registry.SetValue(Key, "hidden", value, RegistryValueKind.Binary);
+    }
+}
+
+// 단축키 Ctrl+Alt+Shift+숫자
+sealed class HotKeys : NativeWindow
+{
+    const int WmHotKey = 0x0312;
+    const uint AltControlShift = 0x1 | 0x2 | 0x4;
+
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+
+    readonly Action<int> pressed;
+
+    public HotKeys(Action<int> pressed)
+    {
+        this.pressed = pressed;
+        CreateHandle(new CreateParams());
+    }
+
+    public bool Register(int index) => RegisterHotKey(Handle, index, AltControlShift, (uint)(Keys.D1 + index));
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == WmHotKey) pressed((int)message.WParam);
+        base.WndProc(ref message);
+    }
+}
+
+// 포트 버튼이 있는 창. 닫으면 트레이로 숨는다.
+sealed class MainForm : Form
+{
+    readonly byte[] codes = Ports.Load();
+    readonly Label status = new Label { AutoSize = true, MaximumSize = new Size(372, 0), Margin = new Padding(4, 4, 4, 10) };
+    readonly Label mouseProblem = new Label { AutoSize = true, MaximumSize = new Size(372, 0), Margin = new Padding(4, 0, 4, 10), ForeColor = Color.Chocolate, Visible = false };
+    readonly FlowLayoutPanel buttons = new FlowLayoutPanel { AutoSize = true, MaximumSize = new Size(384, 0), Margin = new Padding(0) };
+    readonly Button showAll = new Button { Text = "숨긴 포트 모두 보기", AutoSize = true };
+    // 모니터가 신호를 찾다가 되돌아올 수 있어 잠시 뒤에 실제 입력을 다시 읽는다.
+    readonly System.Windows.Forms.Timer check = new System.Windows.Forms.Timer { Interval = 4000 };
+    readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 3000 };
+    KeyboardWatcher keyboard;
+    byte target;
+    int attemptsLeft;
+    byte? lastPolled;
+    DateTime lastPull;
+
+    public byte? Current { get; private set; }
+    public int PortCount => codes.Length;
+
+    // 단축키 숫자는 포트를 숨겨도 바뀌지 않는다.
+    public IEnumerable<(byte Code, int Number)> VisiblePorts
+    {
+        get
+        {
+            var hidden = Ports.Hidden;
+            return codes.Select((code, index) => (code, index + 1)).Where(port => !hidden.Contains(port.code));
+        }
+    }
+
+    public MainForm()
+    {
+        Text = "모니터 입력 전환 " + Application.ProductVersion;
+        Icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico"));
+        Font = new Font("Malgun Gothic", 10);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(12) };
+        var hint = new Label { Text = "오른쪽 클릭: 이름, 마우스, 키보드, 숨기기", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(4, 8, 4, 4) };
+        layout.Controls.AddRange(new Control[] { status, mouseProblem, buttons, hint, showAll });
+        Controls.Add(layout);
+
+        showAll.Click += (sender, e) => { Ports.Hidden = new byte[0]; FillButtons(); };
+        check.Tick += (sender, e) =>
+        {
+            RefreshCurrent();
+            // 전환 직후에는 모니터가 답하지 않을 때가 있어 몇 번 더 묻는다.
+            if (Current == null && --attemptsLeft > 0) return;
+            check.Stop();
+            if (Current != null && Current != target)
+                status.Text = $"{Ports.Name(target)}(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다.";
+        };
+        poll.Tick += (sender, e) => PollMonitor();
+        Activated += (sender, e) => { if (!check.Enabled) RefreshCurrent(); };
+        FormClosing += (sender, e) =>
+        {
+            if (e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;
+            Hide();
+        };
+        FillButtons();
+    }
+
+    public void WatchKeyboard()
+    {
+        keyboard = new KeyboardWatcher(KeyPressed);
+        poll.Start();
+    }
+
+    // 모니터가 다른 포트를 보여 주는데 이 컴퓨터에서 키가 눌리면, 키보드가 넘어온 것이므로 모니터를 불러온다.
+    void KeyPressed()
+    {
+        if (!(Ports.KeyboardPort is byte home) || Current == null || Current == home) return;
+        if (DateTime.Now - lastPull < TimeSpan.FromSeconds(6)) return;
+        lastPull = DateTime.Now;
+        SwitchInput(home, false);
+    }
+
+    // 키보드를 받은 다른 컴퓨터가 모니터를 가져가면, 그 포트의 번호로 마우스를 보낸다.
+    void PollMonitor()
+    {
+        if (!(Ports.KeyboardPort is byte home) || check.Enabled) return;
+        if (!(Monitor.CurrentInput() is byte now)) return;
+        if (now != Current) RefreshCurrent();
+        if (lastPolled == home && now != home) SendMouse(Ports.MouseHost(now), true);
+        lastPolled = now;
+    }
+
+    public void Open()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    public void RefreshCurrent()
+    {
+        Current = Monitor.CurrentInput();
+        status.Text = Current is byte code ? $"현재 입력: {Ports.Name(code)}" : "모니터가 응답하지 않습니다.";
+        HighlightCurrent();
+    }
+
+    public void SwitchInput(byte code, bool withMouse = true)
+    {
+        if (!Monitor.SwitchInput(Ports.WriteCode(code)))
+        {
+            System.Media.SystemSounds.Beep.Play();
+            status.Text = "모니터에 명령을 보내지 못했습니다.";
+            return;
+        }
+        target = code;
+        attemptsLeft = 4;
+        status.Text = $"{Ports.Name(code)}(으)로 전환하는 중…";
+        check.Stop();
+        check.Start();
+        if (withMouse) SendMouse(Ports.MouseHost(code));
+    }
+
+    void SendMouse(int host, bool following = false)
+    {
+        if (host == 0) return;
+        var result = Mouse.SendTo(host);
+        // 앱 버튼으로 전환했다면 마우스는 이미 떠난 뒤다.
+        if (following && result == Mouse.SendResult.NotHere) return;
+        mouseProblem.Text = result == Mouse.SendResult.NotHere ? "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
+            : result == Mouse.SendResult.Failed ? "마우스가 전환 명령에 응답하지 않았습니다." : "";
+        mouseProblem.Visible = mouseProblem.Text != "";
+    }
+
+    void FillButtons()
+    {
+        foreach (var old in buttons.Controls.Cast<Control>().ToArray()) old.Dispose();
+        foreach (var (code, number) in VisiblePorts)
+        {
+            var mouseHost = Ports.MouseHost(code);
+            var followsKeyboard = Ports.KeyboardPort == code;
+            var button = new Button
+            {
+                Text = $"{Ports.Name(code)}\n{Ports.DefaultName(code)}{(mouseHost == 0 ? "" : $"  마우스 {mouseHost}")}{(followsKeyboard ? "  키보드" : "")}\nCtrl+Alt+Shift+{number}",
+                Tag = code, Size = new Size(184, 76), Margin = new Padding(4), FlatStyle = FlatStyle.Flat, UseMnemonic = false,
+            };
+            button.Click += (sender, e) => SwitchInput(code);
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("이름 바꾸기…", null, (sender, e) => RenamePort(code));
+            var mouse = new ToolStripMenuItem("함께 보낼 마우스 번호");
+            for (var host = 0; host <= 3; host++)
+            {
+                var choice = host;
+                mouse.DropDownItems.Add(new ToolStripMenuItem(host == 0 ? "보내지 않음" : $"{host}번", null,
+                    (sender, e) => { Ports.SetMouseHost(code, choice); BeginInvoke((Action)FillButtons); }) { Checked = host == mouseHost });
+            }
+            menu.Items.Add(mouse);
+            menu.Items.Add(new ToolStripMenuItem("키보드를 쓰면 이 포트로 (이 컴퓨터의 포트)", null,
+                (sender, e) => { Ports.KeyboardPort = followsKeyboard ? (byte?)null : code; BeginInvoke((Action)FillButtons); }) { Checked = followsKeyboard });
+            menu.Items.Add("이 포트 숨기기", null, (sender, e) => { Ports.Hidden = Ports.Hidden.Append(code).ToArray(); BeginInvoke((Action)FillButtons); });
+            button.ContextMenuStrip = menu;
+            buttons.Controls.Add(button);
+        }
+        showAll.Visible = Ports.Hidden.Length > 0;
+        HighlightCurrent();
+    }
+
+    void HighlightCurrent()
+    {
+        foreach (Button button in buttons.Controls)
+        {
+            var isCurrent = (byte)button.Tag == Current;
+            button.BackColor = isCurrent ? Color.RoyalBlue : SystemColors.ControlLight;
+            button.ForeColor = isCurrent ? Color.White : SystemColors.ControlText;
+        }
+    }
+
+    void RenamePort(byte code)
+    {
+        using (var form = new Form
+        {
+            Text = Ports.DefaultName(code) + " 이름", ClientSize = new Size(300, 100), StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+        })
+        {
+            var hint = new Label { Text = "비워 두면 기본 이름으로 돌아갑니다.", Location = new Point(12, 10), AutoSize = true };
+            var field = new TextBox { Text = Ports.Name(code), Location = new Point(12, 34), Width = 276 };
+            var save = new Button { Text = "저장", DialogResult = DialogResult.OK, Location = new Point(132, 66) };
+            var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Location = new Point(213, 66) };
+            form.Controls.AddRange(new Control[] { field, save, cancel, hint });
+            form.AcceptButton = save;
+            form.CancelButton = cancel;
+            if (form.ShowDialog(this) != DialogResult.OK) return;
+            Ports.Rename(code, field.Text.Trim());
+            BeginInvoke((Action)FillButtons);
+        }
+    }
+}
+
+// 트레이 아이콘과 단축키
+sealed class TrayApp : ApplicationContext
+{
+    readonly NotifyIcon tray = new NotifyIcon { Text = "모니터 입력 전환", Icon = LoadIcon(), Visible = true };
+    readonly ContextMenuStrip menu = new ContextMenuStrip();
+    readonly MainForm form = new MainForm();
+    readonly HotKeys hotKeys;
+
+    public TrayApp(EventWaitHandle showRequest)
+    {
+        // 숨긴 포트의 단축키는 무시한다.
+        hotKeys = new HotKeys(index =>
+        {
+            foreach (var port in form.VisiblePorts.Where(port => port.Number == index + 1)) form.SwitchInput(port.Code);
+        });
+        var failed = Enumerable.Range(0, Math.Min(form.PortCount, 9)).Where(index => !hotKeys.Register(index)).ToArray();
+        if (failed.Length > 0)
+            tray.ShowBalloonTip(5000, "단축키를 쓸 수 없음",
+                "다른 프로그램이 사용 중: " + string.Join(", ", failed.Select(index => $"Ctrl+Alt+Shift+{index + 1}")), ToolTipIcon.Warning);
+
+        menu.Opening += (sender, e) => { FillMenu(); e.Cancel = false; };
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) form.Open(); };
+
+        form.Open();
+        form.WatchKeyboard();
+        // 이미 실행 중일 때 exe를 다시 실행하면 창을 연다.
+        ThreadPool.RegisterWaitForSingleObject(showRequest, (state, timedOut) => form.BeginInvoke((Action)form.Open), null, Timeout.Infinite, false);
+    }
+
+    void FillMenu()
+    {
+        menu.Items.Clear();
+        form.RefreshCurrent();
+        if (form.Current == null)
+        {
+            menu.Items.Add(new ToolStripMenuItem("모니터가 응답하지 않음") { Enabled = false });
+            menu.Items.Add(new ToolStripSeparator());
+        }
+        foreach (var (code, number) in form.VisiblePorts)
+            menu.Items.Add(new ToolStripMenuItem(Ports.Name(code), null, (sender, e) => form.SwitchInput(code))
+            {
+                Checked = code == form.Current,
+                ShortcutKeyDisplayString = $"Ctrl+Alt+Shift+{number}",
+            });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("창 열기", null, (sender, e) => form.Open());
+        menu.Items.Add("종료", null, (sender, e) => { tray.Visible = false; ExitThread(); });
+    }
+
+    static Icon LoadIcon()
+    {
+        using (var stream = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico"))
+            return new Icon(stream, SystemInformation.SmallIconSize);
+    }
+}
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        using (var showRequest = new EventWaitHandle(false, EventResetMode.AutoReset, "MonitorSwitch.Show", out var isFirst))
+        {
+            if (!isFirst)
+            {
+                showRequest.Set();
+                return;
+            }
+            Application.EnableVisualStyles();
+            Application.Run(new TrayApp(showRequest));
+        }
+    }
+}

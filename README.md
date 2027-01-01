@@ -1,0 +1,57 @@
+# deskfollow
+
+모니터 한 대에 연결한 여러 컴퓨터를 오갈 때, 키보드를 옮기면 모니터 입력과 마우스가 따라오게 하는 작은 앱(MonitorSwitch)입니다. macOS와 Windows용이 있습니다.
+
+*A small macOS/Windows app that switches a shared monitor's input over DDC/CI and sends a Logitech MX Master 3 along with it, following whichever computer your keyboard moves to.*
+
+## 기능
+
+- 창, 트레이(메뉴 막대), 단축키로 모니터 입력 전환
+  - 단축키: `Ctrl+Alt(⌥)+Shift+숫자`
+- 포트마다 마우스 번호(Easy-Switch 1~3)를 지정해 함께 전환
+- 키보드를 받은 컴퓨터가 모니터를 불러오고, 떠난 컴퓨터가 마우스를 뒤따라 보냄
+
+## 알아둘 점
+
+개인 책상에 맞춰 만든 앱이라 아래 기기에 맞춰져 있습니다. 다른 기기에서는 코드를 고쳐야 할 수 있습니다.
+
+- **모니터:** DX320UHD60. HDMI 1로 전환할 때 표준과 다른 번호를 보냅니다(`writeCode`). HDMI 2·3의 번호는 아직 찾지 못했습니다.
+- **마우스:** 블루투스로 직접 연결한 Logitech MX Master 3(046D:B023)
+- **키보드:** macOS에서는 블루투스 이름이 `HANSUNG BT5.2 KB`인 키보드만 감지합니다. Windows에서는 어떤 키보드든 키가 눌리면 감지합니다. 어떤 키인지는 읽지 않습니다.
+
+시험 상태:
+
+- macOS: 모니터 전환(DP 1, HDMI 1)과 마우스 보내기를 확인했습니다. 키보드 따라가기는 아직 확인 중입니다.
+- Windows: 컴파일만 확인했고 실제 동작은 아직 확인 중입니다.
+
+## 빌드
+
+**macOS** (Apple Silicon, macOS 14 이상, Xcode 명령줄 도구)
+
+```bash
+mac/build.sh
+```
+
+`mac/MonitorSwitch.app`이 만들어집니다. 마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 허용해야 합니다. 다시 빌드하면 권한도 다시 허용해야 합니다.
+
+**Windows** (Windows 10/11에서 실행, .NET SDK로 빌드)
+
+```bash
+dotnet build windows -c Release
+```
+
+`windows/bin/Release/net48/MonitorSwitch.exe` 파일 하나만 있으면 됩니다.
+
+## 설정
+
+포트 버튼을 오른쪽 클릭합니다.
+
+1. 각 포트에 그 컴퓨터의 마우스 번호를 지정합니다.
+2. 이 컴퓨터가 꽂힌 포트에서 "이 컴퓨터의 포트" 항목을 켭니다.
+3. 쓰지 않는 포트는 숨깁니다.
+
+따라가기 기능을 쓰려면 모든 컴퓨터에서 앱이 실행 중이어야 합니다. 모니터의 DDC/CI 설정도 켜져 있어야 합니다.
+
+## 라이선스
+
+[MIT](LICENSE)

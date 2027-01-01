@@ -1,0 +1,578 @@
+import AppKit
+import Carbon.HIToolbox
+import IOKit
+import IOKit.hid
+import OSLog
+import SwiftUI
+
+private let log = Logger(subsystem: "local.monitorswitch", category: "app")
+
+// MARK: - DDC/CI (Apple Silicon 비공개 API)
+
+@_silgen_name("IOAVServiceCreateWithService")
+func IOAVServiceCreateWithService(_ allocator: CFAllocator?, _ service: io_service_t) -> Unmanaged<CFTypeRef>?
+@_silgen_name("IOAVServiceReadI2C")
+func IOAVServiceReadI2C(_ service: CFTypeRef, _ chip: UInt32, _ offset: UInt32, _ buffer: UnsafeMutableRawPointer, _ size: UInt32) -> IOReturn
+@_silgen_name("IOAVServiceWriteI2C")
+func IOAVServiceWriteI2C(_ service: CFTypeRef, _ chip: UInt32, _ offset: UInt32, _ buffer: UnsafeMutableRawPointer, _ size: UInt32) -> IOReturn
+
+struct Monitor {
+    private static let inputSource: UInt8 = 0x60
+    private let service: CFTypeRef
+
+    /// 신호가 끊겼다 붙으면 서비스가 새로 생기므로 쓸 때마다 다시 찾는다.
+    static func find() -> Monitor? {
+        var iterator = io_iterator_t()
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
+            let location = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, nil, 0)?.takeRetainedValue() as? String
+            if location == "External", let service = IOAVServiceCreateWithService(nil, entry)?.takeRetainedValue() {
+                return Monitor(service: service)
+            }
+        }
+        return nil
+    }
+
+    private func write(_ body: [UInt8]) -> Bool {
+        var packet = [0x80 | UInt8(body.count)] + body
+        packet.append(packet.reduce(0x6E ^ 0x51, ^))
+        let result = IOAVServiceWriteI2C(service, 0x37, 0x51, &packet, UInt32(packet.count))
+        usleep(60_000)
+        return result == KERN_SUCCESS
+    }
+
+    private func request(_ body: [UInt8], replySize: Int) -> [UInt8]? {
+        for _ in 0..<5 {
+            guard write(body) else { continue }
+            var reply = [UInt8](repeating: 0, count: replySize)
+            let result = IOAVServiceReadI2C(service, 0x37, 0x51, &reply, UInt32(replySize))
+            usleep(30_000)
+            let length = Int(reply[1] & 0x7F)
+            guard result == KERN_SUCCESS, reply[0] == 0x6E, length + 3 <= replySize,
+                  reply[0..<(length + 2)].reduce(0x50, ^) == reply[length + 2] else { continue }
+            return Array(reply[2..<(length + 2)])
+        }
+        return nil
+    }
+
+    func currentInput() -> UInt8? {
+        guard let reply = request([0x01, Self.inputSource], replySize: 12),
+              reply.count == 8, reply[0] == 0x02, reply[1] == 0, reply[2] == Self.inputSource else { return nil }
+        return reply[7]
+    }
+
+    func switchInput(to code: UInt8) -> Bool {
+        write([0x03, Self.inputSource, 0x00, code])
+    }
+
+    /// 모니터가 스스로 알려 주는 입력 코드 목록, 예: "60(0F 10 11 12)".
+    func supportedInputs() -> [UInt8]? {
+        var bytes: [UInt8] = []
+        while true {
+            guard let reply = request([0xF3, UInt8(bytes.count >> 8), UInt8(bytes.count & 0xFF)], replySize: 38),
+                  reply.count >= 3, reply[0] == 0xE3 else { return nil }
+            if reply.count == 3 { break }
+            bytes += reply[3...]
+        }
+        let text = String(decoding: bytes, as: UTF8.self)
+        guard let match = text.firstMatch(of: /[\s(]60\(([0-9A-Fa-f ]+)\)/) else { return nil }
+        return match.1.split(separator: " ").compactMap { UInt8($0, radix: 16) }
+    }
+}
+
+// MARK: - 마우스 (Logitech MX Master 3, 블루투스 직접 연결)
+
+/// 마우스는 지금 연결된 컴퓨터에서만 다른 번호로 보낼 수 있다. 입력 모니터링 권한이 필요하다.
+final class Mouse {
+    enum SendResult { case sent, alreadyThere, notHere, noPermission, failed }
+
+    private static let runLoopMode = "MonitorSwitch.mouse" as CFString
+    private let device: IOHIDDevice
+    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    private var reply: [UInt8]?
+
+    private init(device: IOHIDDevice) { self.device = device }
+
+    private static func open() -> (mouse: Mouse?, problem: SendResult) {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x046D, kIOHIDProductIDKey: 0xB023] as CFDictionary)
+        guard let device = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first else { return (nil, .notHere) }
+        guard IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted else {
+            IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            return (nil, .noPermission)
+        }
+        guard IOHIDDeviceOpen(device, 0) == kIOReturnSuccess else { return (nil, .failed) }
+        let mouse = Mouse(device: device)
+        IOHIDDeviceRegisterInputReportCallback(device, mouse.buffer, 64, { context, _, _, _, id, bytes, count in
+            // 0x0B는 우리가 보낸 요청의 표시. 다른 프로그램(Logi Options+)의 응답은 거른다.
+            if id == 0x11, count >= 7, bytes[3] & 0x0F == 0x0B {
+                Unmanaged<Mouse>.fromOpaque(context!).takeUnretainedValue().reply = Array(UnsafeBufferPointer(start: bytes, count: count))
+            }
+        }, Unmanaged.passUnretained(mouse).toOpaque())
+        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), runLoopMode)
+        return (mouse, .sent)
+    }
+
+    private func close() {
+        IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), Self.runLoopMode)
+        IOHIDDeviceClose(device, 0)
+        buffer.deallocate()
+    }
+
+    /// HID++ 2.0 메시지
+    private func send(feature: UInt8, function: UInt8, _ arguments: [UInt8]) -> Bool {
+        var report = [0x11, 0xFF, feature, function << 4 | 0x0B] + arguments
+        report += [UInt8](repeating: 0, count: 20 - report.count)
+        return IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0x11, report, report.count) == kIOReturnSuccess
+    }
+
+    private func ask(feature: UInt8, function: UInt8, _ arguments: [UInt8] = []) -> [UInt8]? {
+        for _ in 0..<2 {
+            reply = nil
+            guard send(feature: feature, function: function, arguments) else { continue }
+            let deadline = Date().addingTimeInterval(1)
+            while reply == nil, Date() < deadline { CFRunLoopRunInMode(CFRunLoopMode(Self.runLoopMode), 0.05, true) }
+            if let reply, reply[2] == feature { return Array(reply[4...]) }
+        }
+        return nil
+    }
+
+    /// CHANGE_HOST(0x1814) 기능의 위치와 현재 번호(1부터)
+    private func changeHost() -> (feature: UInt8, current: Int)? {
+        guard let feature = ask(feature: 0, function: 0, [0x18, 0x14])?[0], feature != 0,
+              let info = ask(feature: feature, function: 0) else { return nil }
+        return (feature, Int(info[1]) + 1)
+    }
+
+    static func currentHost() -> Int? {
+        guard let mouse = open().mouse else { return nil }
+        defer { mouse.close() }
+        return mouse.changeHost()?.current
+    }
+
+    static func send(to host: Int) -> SendResult {
+        let (opened, problem) = open()
+        guard let mouse = opened else { return problem }
+        defer { mouse.close() }
+        guard let info = mouse.changeHost() else { return .failed }
+        if info.current == host { return .alreadyThere }
+        return mouse.send(feature: info.feature, function: 1, [UInt8(host - 1)]) ? .sent : .failed
+    }
+}
+
+// MARK: - 키보드
+
+/// 한성 블루투스 키보드가 이 컴퓨터에 연결되고 끊기는 것을 알려 준다. 키 입력은 읽지 않는다.
+final class KeyboardWatcher {
+    private let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+    private var connected: Bool
+    private let onChange: (Bool) -> Void
+
+    init(onChange: @escaping (Bool) -> Void) {
+        self.onChange = onChange
+        // 이 키보드는 Apple 키보드의 번호를 빌려 쓰므로 이름도 확인한다. 이름은 matching 조건으로 쓸 수 없다.
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x05AC, kIOHIDProductIDKey: 0x0220] as CFDictionary)
+        connected = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? []).contains(where: Self.isKeyboard)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, _, _, device in
+            guard KeyboardWatcher.isKeyboard(device) else { return }
+            Unmanaged<KeyboardWatcher>.fromOpaque(context!).takeUnretainedValue().update(true)
+        }, context)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, device in
+            guard KeyboardWatcher.isKeyboard(device) else { return }
+            Unmanaged<KeyboardWatcher>.fromOpaque(context!).takeUnretainedValue().update(false)
+        }, context)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+    }
+
+    private static func isKeyboard(_ device: IOHIDDevice) -> Bool {
+        IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String == "HANSUNG BT5.2 KB"
+    }
+
+    private func update(_ now: Bool) {
+        guard now != connected else { return }
+        connected = now
+        log.notice("키보드 \(now ? "연결됨" : "끊김", privacy: .public)")
+        onChange(now)
+    }
+}
+
+// MARK: - 포트 목록과 이름
+
+enum Ports {
+    private static let standard: [(code: UInt8, name: String)] = [
+        (0x0F, "DP 1"), (0x10, "DP 2"), (0x11, "HDMI 1"), (0x12, "HDMI 2"),
+    ]
+
+    /// 모니터가 알려 준 목록은 저장해 두고 다시 쓴다. 알려 주지 않으면 표준 포트를 보여 준다.
+    static func load() -> [UInt8] {
+        if let saved = UserDefaults.standard.array(forKey: "ports") as? [Int], !saved.isEmpty {
+            return saved.map(UInt8.init)
+        }
+        guard let inputs = Monitor.find()?.supportedInputs() else { return standard.map(\.code) }
+        let known = standard.map(\.code).filter(inputs.contains)
+        let codes = known + inputs.filter { !known.contains($0) }
+        UserDefaults.standard.set(codes.map(Int.init), forKey: "ports")
+        return codes
+    }
+
+    static func defaultName(_ code: UInt8) -> String {
+        standard.first { $0.code == code }?.name ?? String(format: "기타 입력 0x%02X", code)
+    }
+
+    /// 전환할 때 보낼 번호. DX320UHD60은 HDMI 1을 0x11로 알려 주지만 0x12를 받아야 HDMI 1로 간다(0x11은 DP 1로 감).
+    static func writeCode(_ code: UInt8) -> UInt8 { code == 0x11 ? 0x12 : code }
+
+    static func name(_ code: UInt8) -> String {
+        UserDefaults.standard.string(forKey: "name.\(code)") ?? defaultName(code)
+    }
+
+    static func rename(_ code: UInt8, to name: String) {
+        UserDefaults.standard.set(name.isEmpty ? nil : name, forKey: "name.\(code)")
+    }
+
+    /// 이 포트로 전환할 때 마우스를 보낼 번호(1~3). 0이면 보내지 않는다.
+    static func mouseHost(_ code: UInt8) -> Int { UserDefaults.standard.integer(forKey: "mouse.\(code)") }
+
+    static func setMouseHost(_ code: UInt8, to host: Int) { UserDefaults.standard.set(host, forKey: "mouse.\(code)") }
+
+    /// 키보드가 이 컴퓨터에 연결되면 모니터를 불러올 포트. 이 컴퓨터가 꽂힌 포트이며, 없으면 키보드를 따라가지 않는다.
+    static var keyboardPort: UInt8? {
+        get { (UserDefaults.standard.object(forKey: "keyboardPort") as? Int).map(UInt8.init) }
+        set { UserDefaults.standard.set(newValue.map { Int($0) }, forKey: "keyboardPort") }
+    }
+
+    static var hidden: Set<UInt8> {
+        get { Set((UserDefaults.standard.array(forKey: "hidden") as? [Int] ?? []).map(UInt8.init)) }
+        set { UserDefaults.standard.set(newValue.map(Int.init), forKey: "hidden") }
+    }
+}
+
+// MARK: - 창과 메뉴가 함께 쓰는 상태
+
+final class AppState: ObservableObject {
+    struct Port: Identifiable {
+        let id: UInt8
+        /// 단축키 숫자. 포트를 숨겨도 다른 포트의 숫자는 바뀌지 않는다.
+        let number: Int
+        let name: String
+        let mouseHost: Int
+        let followsKeyboard: Bool
+    }
+
+    let codes = Ports.load()
+    @Published private(set) var ports: [Port] = []
+    @Published private(set) var current: UInt8?
+    @Published private(set) var status = ""
+    @Published private(set) var mouseProblem = ""
+    @Published private(set) var hasHidden = false
+
+    private var check: DispatchWorkItem?
+    private var mouseFollow: DispatchWorkItem?
+    private var keyboard: KeyboardWatcher?
+
+    init() { reloadPorts() }
+
+    func watchKeyboard() {
+        keyboard = KeyboardWatcher { [unowned self] in keyboardChanged(connected: $0) }
+    }
+
+    private func keyboardChanged(connected: Bool) {
+        mouseFollow?.cancel()
+        guard let home = Ports.keyboardPort else { return }
+        refresh()
+        if connected {
+            if current != home { switchInput(to: home, withMouse: false) }
+        } else if current == nil || current == home {
+            followMonitor(from: home, attemptsLeft: 300)
+        }
+    }
+
+    /// 키보드를 받은 컴퓨터가 모니터를 가져가면, 그 포트의 번호로 마우스를 보낸다.
+    /// 모니터가 그대로면 키보드가 잠든 것이므로 아무것도 하지 않는다.
+    /// Windows는 첫 키를 눌러야 모니터를 가져가므로 10분 동안 지켜본다.
+    private func followMonitor(from home: UInt8, attemptsLeft: Int) {
+        guard attemptsLeft > 0 else { return }
+        let work = DispatchWorkItem { [self] in
+            refresh()
+            if let current, current != home {
+                log.notice("모니터가 \(Ports.defaultName(current), privacy: .public)(으)로 이동, 마우스 \(Ports.mouseHost(current))번")
+                sendMouse(along: current)
+            } else {
+                followMonitor(from: home, attemptsLeft: attemptsLeft - 1)
+            }
+        }
+        mouseFollow = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    func setKeyboardPort(_ code: UInt8?) {
+        Ports.keyboardPort = code
+        reloadPorts()
+    }
+
+    private func reloadPorts() {
+        let hidden = Ports.hidden
+        let keyboardPort = Ports.keyboardPort
+        ports = codes.enumerated().filter { !hidden.contains($1) }.map { Port(id: $1, number: $0 + 1, name: Ports.name($1), mouseHost: Ports.mouseHost($1),
+                 followsKeyboard: $1 == keyboardPort) }
+        hasHidden = !hidden.isEmpty
+    }
+
+    func refresh() {
+        current = Monitor.find()?.currentInput()
+        status = current.map { "현재 입력: \(Ports.name($0))" } ?? "모니터가 응답하지 않습니다."
+    }
+
+    func switchInput(to code: UInt8, withMouse: Bool = true) {
+        guard Monitor.find()?.switchInput(to: Ports.writeCode(code)) == true else {
+            NSSound.beep()
+            status = "모니터에 명령을 보내지 못했습니다."
+            return
+        }
+        status = "\(Ports.name(code))(으)로 전환하는 중…"
+        if withMouse { sendMouse(along: code) }
+        check?.cancel()
+        scheduleCheck(of: code, attemptsLeft: 4)
+    }
+
+    /// 모니터가 신호를 찾다가 되돌아올 수 있어 잠시 뒤에 실제 입력을 다시 읽는다. 전환 직후에는 답이 없을 때가 있어 몇 번 더 묻는다.
+    private func scheduleCheck(of code: UInt8, attemptsLeft: Int) {
+        let work = DispatchWorkItem { [self] in
+            refresh()
+            if let current, current != code {
+                status = "\(Ports.name(code))(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다."
+            } else if current == nil, attemptsLeft > 1 {
+                scheduleCheck(of: code, attemptsLeft: attemptsLeft - 1)
+            }
+        }
+        check = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    private func sendMouse(along code: UInt8) {
+        let host = Ports.mouseHost(code)
+        guard host != 0 else { return }
+        switch Mouse.send(to: host) {
+        case .sent, .alreadyThere: mouseProblem = ""
+        case .notHere: mouseProblem = "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
+        case .noPermission: mouseProblem = "마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요."
+        case .failed: mouseProblem = "마우스가 전환 명령에 응답하지 않았습니다."
+        }
+    }
+
+    func setMouseHost(_ code: UInt8, to host: Int) {
+        Ports.setMouseHost(code, to: host)
+        reloadPorts()
+    }
+
+    func hide(_ code: UInt8) {
+        Ports.hidden.insert(code)
+        reloadPorts()
+    }
+
+    func showAll() {
+        Ports.hidden = []
+        reloadPorts()
+    }
+
+    func rename(_ code: UInt8) {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = Ports.name(code)
+        let alert = NSAlert()
+        alert.messageText = "\(Ports.defaultName(code)) 이름"
+        alert.informativeText = "비워 두면 기본 이름으로 돌아갑니다."
+        alert.accessoryView = field
+        alert.addButton(withTitle: "저장")
+        alert.addButton(withTitle: "취소")
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            Ports.rename(code, to: field.stringValue.trimmingCharacters(in: .whitespaces))
+            reloadPorts()
+        }
+    }
+}
+
+// MARK: - 창
+
+struct PortsView: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(state.status).font(.headline).fixedSize(horizontal: false, vertical: true)
+            if !state.mouseProblem.isEmpty {
+                Text(state.mouseProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ForEach(state.ports) { port in
+                    let isCurrent = port.id == state.current
+                    Button { state.switchInput(to: port.id) } label: {
+                        VStack(spacing: 4) {
+                            Text(port.name).font(.title3.weight(.semibold)).lineLimit(1)
+                            Text("\(Ports.defaultName(port.id))  ⌃⌥⇧\(port.number)" + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
+                                .font(.caption).opacity(0.75)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 64)
+                        .foregroundStyle(isCurrent ? Color.white : Color.primary)
+                        .background(isCurrent ? Color.accentColor : Color.primary.opacity(0.08), in: .rect(cornerRadius: 10))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("이름 바꾸기…") { state.rename(port.id) }
+                        Picker("함께 보낼 마우스 번호", selection: Binding(get: { port.mouseHost }, set: { state.setMouseHost(port.id, to: $0) })) {
+                            Text("보내지 않음").tag(0)
+                            ForEach(1...3, id: \.self) { Text("\($0)번").tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        Toggle("키보드가 연결되면 이 포트로 (이 컴퓨터의 포트)", isOn: Binding(
+                            get: { port.followsKeyboard }, set: { state.setKeyboardPort($0 ? port.id : nil) }))
+                        Button("이 포트 숨기기") { state.hide(port.id) }
+                    }
+                }
+            }
+            HStack {
+                Text("오른쪽 클릭: 이름, 마우스, 키보드, 숨기기").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if state.hasHidden { Button("숨긴 포트 모두 보기") { state.showAll() }.controlSize(.small) }
+            }
+        }
+        .padding(18)
+        .frame(width: 400)
+    }
+}
+
+// MARK: - 앱
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let state = AppState()
+    private var hotKeys: [EventHotKeyRef?] = []
+    private lazy var window: NSWindow = {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: PortsView(state: state)))
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        window.title = "모니터 입력 전환 \(version)"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        return window
+    }()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let icon = Bundle.main.image(forResource: "menubar")
+        icon?.isTemplate = true
+        icon?.accessibilityDescription = "모니터 입력 전환"
+        statusItem.button?.image = icon
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        NSApp.mainMenu = makeMainMenu()
+        installHotKeyHandler()
+        registerHotKeys()
+        state.watchKeyboard()
+        showWindow()
+    }
+
+    /// 이미 실행 중일 때 앱이나 Dock 아이콘을 다시 누르면 창을 연다.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { state.refresh() }
+
+    @objc private func showWindow() {
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeMainMenu() -> NSMenu {
+        let app = NSMenu()
+        app.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        app.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        let edit = NSMenu(title: "편집")
+        edit.addItem(withTitle: "오려두기", action: #selector(NSText.cut), keyEquivalent: "x")
+        edit.addItem(withTitle: "복사하기", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "붙여넣기", action: #selector(NSText.paste), keyEquivalent: "v")
+        edit.addItem(withTitle: "전체 선택", action: #selector(NSText.selectAll), keyEquivalent: "a")
+        let main = NSMenu()
+        for submenu in [app, edit] {
+            let item = NSMenuItem()
+            item.submenu = submenu
+            main.addItem(item)
+        }
+        return main
+    }
+
+    private func registerHotKeys() {
+        let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        for (index, key) in keys.prefix(state.codes.count).enumerated() {
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | shiftKey),
+                                             EventHotKeyID(signature: 0x4D495357, id: UInt32(index)),
+                                             GetApplicationEventTarget(), 0, &ref)
+            if status != noErr { log.error("단축키 \(index + 1) 등록 실패: \(status)") }
+            hotKeys.append(ref)
+        }
+    }
+
+    private func installHotKeyHandler() {
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            let state = Unmanaged<AppDelegate>.fromOpaque(context!).takeUnretainedValue().state
+            // 숨긴 포트의 단축키는 무시한다.
+            if let port = state.ports.first(where: { $0.number == Int(id.id) + 1 }) { state.switchInput(to: port.id) }
+            return noErr
+        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), nil)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        state.refresh()
+        if state.current == nil {
+            menu.addItem(withTitle: "모니터가 응답하지 않음", action: nil, keyEquivalent: "")
+            menu.addItem(.separator())
+        }
+        for port in state.ports {
+            let item = NSMenuItem(title: port.name, action: #selector(pickPort), keyEquivalent: port.number <= 9 ? "\(port.number)" : "")
+            item.keyEquivalentModifierMask = [.control, .option, .shift]
+            item.target = self
+            item.tag = Int(port.id)
+            item.state = port.id == state.current ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "창 열기", action: #selector(showWindow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate), keyEquivalent: "")
+    }
+
+    @objc private func pickPort(_ item: NSMenuItem) { state.switchInput(to: UInt8(item.tag)) }
+}
+
+// MARK: - 시작점: 인자가 있으면 명령줄 도구, 없으면 앱
+
+let arguments = CommandLine.arguments
+if arguments.count == 2, arguments[1] == "list" {
+    let current = Monitor.find()?.currentInput()
+    for code in Ports.load() {
+        print(code == current ? "*" : " ", String(format: "0x%02X", code), Ports.name(code))
+    }
+} else if arguments.count == 3, arguments[1] == "switch", let code = UInt8(arguments[2].replacing("0x", with: ""), radix: 16) {
+    exit(Monitor.find()?.switchInput(to: code) == true ? 0 : 1)
+} else if arguments.count == 2, arguments[1] == "mouse" {
+    print(Mouse.currentHost().map { "마우스 번호: \($0)" } ?? "마우스가 응답하지 않음")
+} else {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    app.run()
+}
