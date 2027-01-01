@@ -406,7 +406,7 @@ final class AppState: ObservableObject {
         // 이 컴퓨터로 불러올 때는 마우스를 가진 컴퓨터가 보내 주고, 뒤따라 보낼 때는 이미 떠났을 수 있다.
         case .notHere where following || code == Ports.keyboardPort: mouseProblem = ""
         case .notHere: mouseProblem = "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
-        case .noPermission: mouseProblem = "마우스를 보내지 못했습니다. 설정에서 권한을 확인해 주세요."
+        case .noPermission: mouseProblem = "마우스를 보내지 못했습니다."
         case .failed: mouseProblem = "마우스가 전환 명령에 응답하지 않았습니다."
         }
         return result
