@@ -47,14 +47,14 @@
   },
   "mouseDetail": {
     "ko": "마우스 {0}번",
-    "en": "Mouse channel {0}",
+    "en": "Mouse {0}",
     "ja": "マウス {0}番",
     "zh-Hans": "鼠标 {0} 号",
     "zh-Hant": "滑鼠 {0} 號",
-    "es": "Ratón: canal {0}",
-    "fr": "Souris : canal {0}"
+    "es": "Ratón {0}",
+    "fr": "Souris {0}"
   },
-  "thisComputer": { "ko": "이 컴퓨터", "en": "This computer", "ja": "このパソコン", "zh-Hans": "本机", "zh-Hant": "這台電腦", "es": "Este equipo", "fr": "Cet ordinateur" },
+  "thisComputer": { "ko": "이 컴퓨터", "en": "This device", "ja": "このPC", "zh-Hans": "本机", "zh-Hant": "這台電腦", "es": "Este equipo", "fr": "Cet appareil" },
   "hotKeyHint": { "ko": "{0} + 숫자", "en": "{0} + number", "ja": "{0} + 数字", "zh-Hans": "{0} + 数字", "zh-Hant": "{0} + 數字", "es": "{0} + número", "fr": "{0} + chiffre" },
   "rename": { "ko": "이름 바꾸기…", "en": "Rename…", "ja": "名前を変更…", "zh-Hans": "重命名…", "zh-Hant": "重新命名…", "es": "Cambiar nombre…", "fr": "Renommer…" },
   "renameTitle": { "ko": "{0} 이름", "en": "Name for {0}", "ja": "{0}の名前", "zh-Hans": "{0} 的名称", "zh-Hant": "{0} 的名稱", "es": "Nombre de {0}", "fr": "Nom de {0}" },
@@ -235,16 +235,16 @@
     "ja": "入力監視が許可されています。",
     "zh-Hans": "已允许“输入监控”。",
     "zh-Hant": "已允許「輸入監控」。",
-    "es": "La supervisión de entrada está permitida.",
+    "es": "La monitorización de los dispositivos de entrada está permitida.",
     "fr": "La surveillance de l’entrée est autorisée."
   },
   "permissionNeeded": {
     "ko": "마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 MonitorSwitch를 허용한 뒤 앱을 다시 켜 주세요.",
     "en": "To send the mouse, allow MonitorSwitch in System Settings > Privacy & Security > Input Monitoring, then reopen the app.",
     "ja": "マウスを送るには、システム設定 > プライバシーとセキュリティ > 入力監視でMonitorSwitchを許可してから、アプリを開き直してください。",
-    "zh-Hans": "要切换鼠标，请在“系统设置”>“隐私与安全性”>“输入监控”中允许 MonitorSwitch，然后重新打开应用。",
+    "zh-Hans": "要切换鼠标，请在“系统设置”>“隐私与安全”>“输入监控”中允许 MonitorSwitch，然后重新打开应用。",
     "zh-Hant": "若要切換滑鼠，請在「系統設定」>「隱私權與安全性」>「輸入監控」中允許 MonitorSwitch，然後重新打開 App。",
-    "es": "Para enviar el ratón, permite MonitorSwitch en Ajustes del Sistema > Privacidad y seguridad > Supervisión de entrada y vuelve a abrir la aplicación.",
+    "es": "Para enviar el ratón, permite MonitorSwitch en Ajustes del Sistema > Privacidad y seguridad > Monitorización de los dispositivos de entrada y vuelve a abrir la aplicación.",
     "fr": "Pour envoyer la souris, autorisez MonitorSwitch dans Réglages Système > Confidentialité et sécurité > Surveillance de l’entrée, puis rouvrez l’app."
   },
   "openSystemSettings": {
@@ -257,13 +257,13 @@
     "fr": "Ouvrir Réglages Système"
   },
   "allowLoginItem": {
-    "ko": "시스템 설정 > 일반 > 로그인 항목에서 MonitorSwitch를 허용해 주세요.",
-    "en": "Allow MonitorSwitch in System Settings > General > Login Items.",
-    "ja": "システム設定 > 一般 > ログイン項目でMonitorSwitchを許可してください。",
-    "zh-Hans": "请在“系统设置”>“通用”>“登录项”中允许 MonitorSwitch。",
-    "zh-Hant": "請在「系統設定」>「一般」>「登入項目」中允許 MonitorSwitch。",
-    "es": "Permite MonitorSwitch en Ajustes del Sistema > General > Ítems de inicio.",
-    "fr": "Autorisez MonitorSwitch dans Réglages Système > Général > Ouverture."
+    "ko": "시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램에서 MonitorSwitch를 허용해 주세요.",
+    "en": "Allow MonitorSwitch in System Settings > General > Login Items & Extensions.",
+    "ja": "システム設定 > 一般 > ログイン項目と機能拡張でMonitorSwitchを許可してください。",
+    "zh-Hans": "请在“系统设置”>“通用”>“登录项与扩展”中允许 MonitorSwitch。",
+    "zh-Hant": "請在「系統設定」>「一般」>「登入項目與延伸功能」中允許 MonitorSwitch。",
+    "es": "Permite MonitorSwitch en Ajustes del Sistema > General > Ítems de inicio y extensiones.",
+    "fr": "Autorisez MonitorSwitch dans Réglages Système > Général > Ouverture et extensions."
   },
   "moveTitle": {
     "ko": "MonitorSwitch를 응용 프로그램 폴더로 옮겨 주세요.",
