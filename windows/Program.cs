@@ -369,38 +369,40 @@ sealed class HotKeys : NativeWindow
     }
 }
 
-// 포트 목록과 설정이 있는 창. 닫으면 트레이로 숨는다.
-sealed class MainForm : ModernForm
+// 트레이 아이콘을 누르면 열리는 패널. 다른 곳을 누르면 닫힌다.
+sealed class PanelForm : ModernForm
 {
     readonly byte[] codes = Ports.Load();
-    readonly TextBlock status = new TextBlock { Pixels = 18, Strong = true };
-    readonly WarningBar mouseProblem = new WarningBar { Pixels = 13 };
-    readonly List<PortCard> cards = new List<PortCard>();
-    readonly ModernButton showAll = new ModernButton { Text = "숨긴 포트 모두 보기" };
+    readonly WarningBar warning = new WarningBar { Pixels = 13 };
+    readonly List<PortRow> rows = new List<PortRow>();
+    readonly TextBlock hint = new TextBlock { Pixels = 12, Secondary = true };
     readonly IconButton gear = new IconButton(Glyph.Gear, "설정");
-    readonly IconButton back = new IconButton(Glyph.Back, "뒤로");
-    readonly TextBlock settingsTitle = new TextBlock { Text = "설정", Pixels = 18, Strong = true };
-    readonly SwitchRow startup = new SwitchRow { Text = "컴퓨터를 켜면 자동 실행", Detail = "로그인하면 창 없이 트레이에서 실행합니다." };
-    readonly SwitchRow hotKeys = new SwitchRow { Text = "단축키로 포트 전환", Detail = "Ctrl+Alt+Shift + 숫자" };
-    bool showsSettings, placed;
     // 모니터가 신호를 찾다가 되돌아올 수 있어 잠시 뒤에 실제 입력을 다시 읽는다.
     readonly System.Windows.Forms.Timer check = new System.Windows.Forms.Timer { Interval = 4000 };
     readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 3000 };
     KeyboardWatcher keyboard;
+    Form renaming;
+    string monitorProblem = "", mouseProblem = "", hotKeyProblem = "";
     byte target;
     int attemptsLeft;
-    byte? lastPolled;
-    DateTime lastTick = DateTime.Now;
+    bool closesWhenDone;
+    byte? current, lastPolled;
+    DateTime lastTick = DateTime.Now, closedAt;
     int followAttemptsLeft;
     DateTime lastPull;
 
-    public byte? Current { get; private set; }
-    public string MouseProblem => mouseProblem.Text;
-    public event Action HotKeysChanged;
-    public int PortCount => codes.Length;
+    public byte[] Codes => codes;
+    public event Action PortsChanged, SettingsRequested;
+
+    // 다른 프로그램이 쓰고 있어 등록하지 못한 단축키. 설정에서 보여 준다.
+    public string HotKeyProblem
+    {
+        get => hotKeyProblem;
+        set { hotKeyProblem = value; gear.Dot = value != ""; PortsChanged?.Invoke(); }
+    }
 
     // 단축키 숫자는 포트를 숨겨도 바뀌지 않는다.
-    public IEnumerable<(byte Code, int Number)> VisiblePorts
+    IEnumerable<(byte Code, int Number)> VisiblePorts
     {
         get
         {
@@ -409,96 +411,133 @@ sealed class MainForm : ModernForm
         }
     }
 
-    public MainForm()
+    public PanelForm()
     {
-        Text = "모니터 입력 전환 " + Application.ProductVersion;
-        Controls.AddRange(new Control[] { status, mouseProblem, showAll, gear, back, settingsTitle, startup, hotKeys });
-
-        showAll.Click += (sender, e) => { Ports.Hidden = new byte[0]; FillButtons(); };
-        gear.Click += (sender, e) => ShowPage(true);
-        back.Click += (sender, e) => ShowPage(false);
-        startup.Click += (sender, e) => Startup.Enabled = startup.Checked;
-        hotKeys.Click += (sender, e) =>
-        {
-            Ports.HotKeysEnabled = hotKeys.Checked;
-            FillButtons();
-            HotKeysChanged?.Invoke();
-        };
-        status.TextChanged += (sender, e) => Relayout();
-        mouseProblem.TextChanged += (sender, e) => Relayout();
-        check.Tick += (sender, e) =>
-        {
-            RefreshCurrent();
-            // 전환 직후에는 모니터가 답하지 않을 때가 있어 몇 번 더 묻는다.
-            if (Current == null && --attemptsLeft > 0) return;
-            check.Stop();
-            if (Current != null && Current != target)
-                status.Text = $"{Ports.Name(target)}(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다.";
-        };
+        Text = "모니터 입력 전환";
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        Controls.AddRange(new Control[] { warning, hint, gear });
+        gear.Click += (sender, e) => SettingsRequested?.Invoke();
+        check.Tick += (sender, e) => CheckInput();
         poll.Tick += (sender, e) => PollMonitor();
-        Activated += (sender, e) =>
-        {
-            if (!check.Enabled) RefreshCurrent();
-            startup.Checked = Startup.Enabled; // 트레이 메뉴나 작업 관리자에서 바꿨을 수 있다.
-        };
+        Deactivate += (sender, e) => ClosePanel();
         FormClosing += (sender, e) =>
         {
             if (e.CloseReason != CloseReason.UserClosing) return;
             e.Cancel = true;
-            Hide();
+            ClosePanel();
         };
-        FillButtons();
+        ReloadPorts();
     }
 
-    void ShowPage(bool settings)
+    protected override Color Surface => Theme.Card;
+    protected override void StyleWindow() => Native.StylePopup(Handle);
+
+    protected override CreateParams CreateParams
     {
-        showsSettings = settings;
-        startup.Checked = Startup.Enabled;
-        hotKeys.Checked = Ports.HotKeysEnabled;
-        Relayout();
-        if (settings) back.Focus();
-        else gear.Focus();
+        get
+        {
+            const int dropShadow = 0x20000, toolWindow = 0x80; // Alt+Tab 목록에 나오지 않게 한다.
+            var parameters = base.CreateParams;
+            parameters.ClassStyle |= dropShadow;
+            parameters.ExStyle |= toolWindow;
+            return parameters;
+        }
     }
 
     protected override Size Arrange()
     {
-        int width = S(460), pad = S(20), inner = width - pad * 2, top = S(14), button = S(36), row = S(66), gap = S(6);
-        foreach (var control in new Control[] { back, settingsTitle, startup, hotKeys }) control.Visible = showsSettings;
-        foreach (var control in new Control[] { status, gear }.Concat(cards)) control.Visible = !showsSettings;
-        mouseProblem.Visible = !showsSettings && mouseProblem.Text != "";
-        showAll.Visible = !showsSettings && Ports.Hidden.Length > 0;
+        int width = S(320), pad = S(8), inner = width - pad * 2, y = pad;
+        warning.Visible = warning.Text != "";
+        if (warning.Text != "") y = warning.Place(pad, y, inner) + S(6);
+        foreach (var row in rows)
+        {
+            row.SetBounds(pad, y, inner, S(54));
+            y = row.Bottom;
+        }
+        y += S(6);
+        line = new Rectangle(pad, y, inner, Math.Max(1, S(1)));
+        gear.SetBounds(width - pad - S(6) - S(36), y + S(4), S(36), S(36));
+        var height = hint.HeightFor(inner - S(60));
+        hint.Place(pad + S(10), gear.Top + (gear.Height - height) / 2, inner - S(60));
+        return new Size(width, gear.Bottom + S(4));
+    }
 
-        // 제목 한 줄은 오른쪽(왼쪽) 아이콘 버튼과 높이를 맞춘다.
-        int Title(TextBlock text, int x, int space)
+    Rectangle line;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using (var brush = new SolidBrush(Theme.Border)) e.Graphics.FillRectangle(brush, line);
+        // Windows 11에서는 DWM이 둥근 테두리를 그린다.
+        if (!Native.Windows11)
+            using (var pen = new Pen(Theme.Border)) e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keys)
+    {
+        if (keys == Keys.Escape) ClosePanel();
+        else if (keys == (Keys.Control | Keys.Oemcomma)) SettingsRequested?.Invoke();
+        else return base.ProcessCmdKey(ref message, keys);
+        return true;
+    }
+
+    // 트레이 아이콘을 누르면 패널이 먼저 초점을 잃고 닫힌다. 방금 닫혔다면 닫으려고 누른 것이다.
+    public bool OpenOrJustClosed => Visible || DateTime.Now - closedAt < TimeSpan.FromMilliseconds(250);
+
+    // 누른 트레이 아이콘 옆에 연다. 위치가 없으면 작업 표시줄 오른쪽 끝에 연다.
+    public void Open(Point? icon = null)
+    {
+        if (renaming != null)
         {
-            var height = text.HeightFor(space);
-            return Math.Max(text.Place(x, top + Math.Max(0, (button - height) / 2), space), top + button) + S(12);
+            renaming.Activate();
+            return;
         }
-        if (showsSettings)
-        {
-            back.SetBounds(pad - S(8), top, button, button);
-            var next = Title(settingsTitle, back.Right + S(6), inner - button);
-            foreach (var option in new[] { startup, hotKeys })
-            {
-                option.SetBounds(pad, next, inner, row);
-                next = option.Bottom + gap;
-            }
-            return new Size(width, next - gap + pad);
-        }
-        gear.SetBounds(width - pad - button + S(8), top, button, button);
-        var y = Title(status, pad, inner - button);
-        if (mouseProblem.Text != "") y = mouseProblem.Place(pad, y, inner) + S(10);
-        foreach (var card in cards)
-        {
-            card.SetBounds(pad, y, inner, row);
-            y = card.Bottom + gap;
-        }
-        if (Ports.Hidden.Length > 0)
-        {
-            showAll.SetBounds(pad, y + S(6), showAll.NaturalWidth, S(34));
-            y = showAll.Bottom + gap;
-        }
-        return new Size(width, y - gap + pad);
+        anchor = icon;
+        _ = Handle;
+        var screen = icon is Point click ? Screen.FromPoint(click) : Screen.PrimaryScreen;
+        var area = screen.WorkingArea;
+        int gap = S(10), x = icon?.X - Width / 2 ?? area.Right, top = icon?.Y < screen.Bounds.Top + screen.Bounds.Height / 2 ? area.Top + gap : area.Bottom - gap - Height;
+        Location = new Point(Math.Max(area.Left + gap, Math.Min(x, area.Right - gap - Width)), top);
+        anchoredToBottom = top > area.Top + gap;
+        Show();
+        Activate();
+        Update();
+        // 모니터가 늦게 답해도 패널은 바로 보이게 한다.
+        BeginInvoke((Action)(() => { if (!check.Enabled) RefreshCurrent(); }));
+    }
+
+    Point? anchor;
+    bool anchoredToBottom;
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        // 경고가 나타나거나 사라질 때 작업 표시줄 쪽 가장자리를 그대로 둔다.
+        if (Visible && anchoredToBottom && Height != lastHeight) Top += lastHeight - Height;
+        lastHeight = Height;
+        base.OnSizeChanged(e);
+    }
+
+    int lastHeight;
+
+    public void ClosePanel()
+    {
+        if (!Visible) return;
+        closedAt = DateTime.Now;
+        Hide();
+    }
+
+    void CheckInput()
+    {
+        RefreshCurrent();
+        // 전환 직후에는 모니터가 답하지 않을 때가 있어 몇 번 더 묻는다.
+        if (current == null && --attemptsLeft > 0) return;
+        check.Stop();
+        if (current != null && current != target)
+            monitorProblem = $"{Ports.Name(target)}(으)로 바뀌지 않았습니다. 기기가 꺼져 있거나 연결되지 않은 포트일 수 있습니다.";
+        ShowState();
+        if (closesWhenDone && current == target && mouseProblem == "") ClosePanel();
     }
 
     public void WatchKeyboard()
@@ -510,7 +549,7 @@ sealed class MainForm : ModernForm
     // 모니터가 다른 포트를 보여 주는데 이 컴퓨터에서 키가 눌리면, 키보드가 넘어온 것이므로 모니터를 불러온다.
     void KeyPressed()
     {
-        if (!(Ports.KeyboardPort is byte home) || Current == null || Current == home) return;
+        if (!(Ports.KeyboardPort is byte home) || current == null || current == home) return;
         if (DateTime.Now - lastPull < TimeSpan.FromSeconds(6)) return;
         lastPull = DateTime.Now;
         SwitchInput(home, false);
@@ -524,7 +563,7 @@ sealed class MainForm : ModernForm
         lastTick = DateTime.Now;
         if (!(Ports.KeyboardPort is byte home) || check.Enabled) return;
         if (!(Monitor.CurrentInput() is byte now) || !codes.Contains(now)) return;
-        if (now != Current) RefreshCurrent();
+        if (now != current) RefreshCurrent();
         if (now == home) followAttemptsLeft = 0;
         else if (lastPolled == home) followAttemptsLeft = 3;
         lastPolled = now;
@@ -532,46 +571,40 @@ sealed class MainForm : ModernForm
             followAttemptsLeft = SendMouse(now, true) == Mouse.SendResult.Failed ? followAttemptsLeft - 1 : 0;
     }
 
-    public void OpenSettings()
-    {
-        Open();
-        ShowPage(true);
-    }
-
-    public void Open()
-    {
-        if (!placed)
-        {
-            _ = Handle;
-            CenterOn(Screen.PrimaryScreen.WorkingArea);
-            placed = true;
-        }
-        Show();
-        WindowState = FormWindowState.Normal;
-        Activate();
-    }
-
     public void RefreshCurrent()
     {
-        Current = Monitor.CurrentInput();
-        status.Text = Current is byte code ? $"현재 입력: {Ports.Name(code)}" : "모니터가 응답하지 않습니다.";
-        HighlightCurrent();
+        current = Monitor.CurrentInput();
+        monitorProblem = current == null && !check.Enabled ? "모니터가 응답하지 않습니다." : "";
+        ShowState();
     }
 
-    public void SwitchInput(byte code, bool withMouse = true)
+    // 단축키로 바꿀 때는 패널이 없으므로, 마우스를 못 보냈을 때만 열어 이유를 보여 준다.
+    public void SwitchByHotKey(int number)
     {
-        ShowMouseProblem("");
+        foreach (var port in VisiblePorts.Where(port => port.Number == number)) // 숨긴 포트의 단축키는 무시한다.
+        {
+            SwitchInput(port.Code);
+            if (mouseProblem != "") Open();
+        }
+    }
+
+    void SwitchInput(byte code, bool withMouse = true, bool closes = false)
+    {
+        mouseProblem = monitorProblem = "";
+        check.Stop();
         if (!Monitor.SwitchInput(Ports.WriteCode(code)))
         {
             System.Media.SystemSounds.Beep.Play();
-            status.Text = "모니터에 명령을 보내지 못했습니다.";
+            monitorProblem = "모니터에 명령을 보내지 못했습니다.";
+            ShowState();
             return;
         }
         target = code;
         attemptsLeft = 4;
-        status.Text = $"{Ports.Name(code)}(으)로 전환하는 중…";
-        check.Stop();
+        closesWhenDone = closes;
         check.Start();
+        ShowState();
+        Update();
         if (withMouse) SendMouse(code);
     }
 
@@ -582,145 +615,270 @@ sealed class MainForm : ModernForm
         var result = Mouse.SendTo(host);
         // 이 컴퓨터로 불러올 때는 마우스를 가진 컴퓨터가 보내 주고, 뒤따라 보낼 때는 이미 떠났을 수 있다.
         var expected = following || code == Ports.KeyboardPort;
-        ShowMouseProblem(result == Mouse.SendResult.NotHere ? expected ? "" : "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
-            : result == Mouse.SendResult.Failed ? "마우스가 전환 명령에 응답하지 않았습니다." : "");
+        mouseProblem = result == Mouse.SendResult.NotHere ? expected ? "" : "마우스가 이 컴퓨터에 연결되어 있지 않아 보내지 못했습니다."
+            : result == Mouse.SendResult.Failed ? "마우스가 전환 명령에 응답하지 않았습니다." : "";
+        ShowState();
         return result;
     }
 
-    void ShowMouseProblem(string text) => mouseProblem.Text = text;
-
-    void FillButtons()
+    // 지금 상태를 패널에 그린다.
+    void ShowState()
     {
-        foreach (var old in cards) old.Dispose();
-        cards.Clear();
+        foreach (var row in rows) row.Show(row.Code == current, check.Enabled && row.Code == target);
+        var text = string.Join("\n", new[] { monitorProblem, mouseProblem, rows.Count == 0 ? "보이는 포트가 없습니다. 설정에서 켜 주세요." : "" }.Where(problem => problem != ""));
+        if (warning.Text == text) return;
+        warning.Text = text;
+        Relayout();
+    }
+
+    public void ReloadPorts()
+    {
+        foreach (var old in rows) old.Dispose();
+        rows.Clear();
         foreach (var (code, number) in VisiblePorts)
         {
             var mouseHost = Ports.MouseHost(code);
-            var followsKeyboard = Ports.KeyboardPort == code;
+            var isHome = Ports.KeyboardPort == code;
             var name = Ports.Name(code);
-            var details = new[] { name == Ports.DefaultName(code) ? null : Ports.DefaultName(code), mouseHost == 0 ? null : $"마우스 {mouseHost}번", followsKeyboard ? "이 컴퓨터" : null };
-            var card = new PortCard
-            {
-                Code = code, Title = name, Detail = string.Join("  ·  ", details.Where(detail => detail != null)),
-                Shortcut = Ports.HotKeysEnabled ? $"Ctrl+Alt+Shift+{number}" : "",
-            };
-            card.Click += (sender, e) => SwitchInput(code);
+            var details = new[] { name == Ports.DefaultName(code) ? null : Ports.DefaultName(code), mouseHost == 0 ? null : $"마우스 {mouseHost}번", isHome ? "이 컴퓨터" : null };
+            var row = new PortRow { Code = code, Number = number, Title = name, Detail = string.Join(" · ", details.Where(detail => detail != null)), TabIndex = number };
+            row.Click += (sender, e) => SwitchInput(code, closes: true);
             var menu = new ContextMenuStrip();
             menu.Opening += (sender, e) => MenuRenderer.Apply(menu, Ratio);
-            menu.Items.Add("이름 바꾸기…", null, (sender, e) => RenamePort(code));
+            menu.Items.Add("이름 바꾸기…", null, (sender, e) => BeginInvoke((Action)(() => RenamePort(code))));
             var mouse = new ToolStripMenuItem("함께 보낼 마우스 번호");
             for (var host = 0; host <= 3; host++)
             {
                 var choice = host;
                 mouse.DropDownItems.Add(new ToolStripMenuItem(host == 0 ? "보내지 않음" : $"{host}번", null,
-                    (sender, e) => { Ports.SetMouseHost(code, choice); BeginInvoke((Action)FillButtons); }) { Checked = host == mouseHost });
+                    (sender, e) => { Ports.SetMouseHost(code, choice); BeginInvoke((Action)ReloadPorts); }) { Checked = host == mouseHost });
             }
             menu.Items.Add(mouse);
-            menu.Items.Add(new ToolStripMenuItem("키보드를 쓰면 이 포트로 (이 컴퓨터의 포트)", null,
-                (sender, e) => { Ports.KeyboardPort = followsKeyboard ? (byte?)null : code; BeginInvoke((Action)FillButtons); }) { Checked = followsKeyboard });
-            menu.Items.Add("이 포트 숨기기", null, (sender, e) => { Ports.Hidden = Ports.Hidden.Append(code).ToArray(); BeginInvoke((Action)FillButtons); });
-            card.ContextMenuStrip = menu;
-            card.Disposed += (sender, e) => menu.Dispose();
-            cards.Add(card);
-            Controls.Add(card);
-            card.TabIndex = number;
+            menu.Items.Add(new ToolStripMenuItem("이 컴퓨터의 포트", null,
+                (sender, e) => { Ports.KeyboardPort = isHome ? (byte?)null : code; BeginInvoke((Action)ReloadPorts); }) { Checked = isHome });
+            menu.Items.Add("이 포트 숨기기", null, (sender, e) => { Ports.Hidden = Ports.Hidden.Append(code).ToArray(); BeginInvoke((Action)ReloadPorts); });
+            row.ContextMenuStrip = menu;
+            row.Disposed += (sender, e) => menu.Dispose();
+            rows.Add(row);
+            Controls.Add(row);
         }
-        HighlightCurrent();
+        gear.TabIndex = codes.Length + 1;
+        hint.Text = Ports.HotKeysEnabled ? "Ctrl+Alt+Shift + 숫자" : "";
+        ShowState();
         Relayout();
-    }
-
-    void HighlightCurrent()
-    {
-        foreach (var card in cards) card.IsCurrent = card.Code == Current;
+        PortsChanged?.Invoke();
     }
 
     void RenamePort(byte code)
     {
+        ClosePanel();
         using (var dialog = new RenameDialog(Ports.DefaultName(code) + " 이름", Ports.Name(code)))
         {
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            renaming = dialog;
+            var result = dialog.ShowDialog();
+            renaming = null;
+            if (result != DialogResult.OK) return;
             Ports.Rename(code, dialog.Value);
-            BeginInvoke((Action)FillButtons);
         }
+        ReloadPorts();
+        Open(anchor);
     }
 }
 
-// 트레이 아이콘과 단축키
+// 설정 창
+sealed class SettingsForm : DialogForm
+{
+    sealed class PortLine
+    {
+        public byte Code;
+        public readonly TextBlock Name = new TextBlock { Pixels = 14 };
+        public readonly DropButton Mouse = new DropButton();
+        public readonly SwitchRow Shown = new SwitchRow();
+    }
+
+    readonly PanelForm panel;
+    readonly TextBlock general = Heading("일반"), ports = Heading("포트");
+    readonly CardPanel generalCard = new CardPanel(), portsCard = new CardPanel();
+    readonly SwitchRow startup = new SwitchRow { Text = "컴퓨터를 켜면 자동 실행", Detail = "로그인하면 창 없이 실행합니다." };
+    readonly SwitchRow hotKeys = new SwitchRow { Text = "단축키로 포트 전환", Detail = "Ctrl+Alt+Shift + 숫자" };
+    readonly WarningBar hotKeyProblem = new WarningBar { Pixels = 13 };
+    readonly TextBlock nameTitle = Small("이름"), mouseTitle = Small("함께 보낼 마우스"), shownTitle = Small("보이기");
+    readonly List<PortLine> lines = new List<PortLine>();
+    readonly TextBlock homeTitle = new TextBlock { Text = "이 컴퓨터의 포트", Pixels = 14 };
+    readonly TextBlock homeDetail = Small("키보드가 넘어오면 이 포트로 바꿉니다.");
+    readonly DropButton home = new DropButton { AccessibleDescription = "이 컴퓨터의 포트" };
+    readonly TextBlock version = Small("MonitorSwitch " + Application.ProductVersion);
+    readonly ModernButton done = new ModernButton { Text = "완료", Primary = true };
+
+    static TextBlock Heading(string text) => new TextBlock { Text = text, Pixels = 13, Strong = true, Secondary = true };
+    static TextBlock Small(string text) => new TextBlock { Text = text, Pixels = 12, Secondary = true };
+
+    public SettingsForm(PanelForm panel, Action hotKeysChanged)
+    {
+        this.panel = panel;
+        Text = "설정";
+        AcceptButton = CancelButton = done;
+        generalCard.Controls.AddRange(new Control[] { startup, hotKeys });
+        portsCard.Controls.AddRange(new Control[] { nameTitle, mouseTitle, shownTitle });
+        foreach (var code in panel.Codes)
+        {
+            var line = new PortLine { Code = code };
+            line.Mouse.Picked = host => { Ports.SetMouseHost(code, host); panel.ReloadPorts(); };
+            line.Shown.Click += (sender, e) =>
+            {
+                Ports.Hidden = line.Shown.Checked ? Ports.Hidden.Where(hidden => hidden != code).ToArray() : Ports.Hidden.Append(code).ToArray();
+                panel.ReloadPorts();
+            };
+            lines.Add(line);
+            portsCard.Controls.AddRange(new Control[] { line.Name, line.Mouse, line.Shown });
+        }
+        home.Picked = index => { Ports.KeyboardPort = index == 0 ? (byte?)null : panel.Codes[index - 1]; panel.ReloadPorts(); };
+        portsCard.Controls.AddRange(new Control[] { homeTitle, homeDetail, home });
+        Controls.AddRange(new Control[] { general, generalCard, hotKeyProblem, ports, portsCard, version, done });
+
+        startup.Click += (sender, e) => Startup.Enabled = startup.Checked;
+        hotKeys.Click += (sender, e) => { Ports.HotKeysEnabled = hotKeys.Checked; hotKeysChanged(); panel.ReloadPorts(); };
+        done.Click += (sender, e) => Close();
+        Activated += (sender, e) => startup.Checked = Startup.Enabled; // 작업 관리자에서 바꿨을 수 있다.
+        panel.PortsChanged += ReloadValues;
+        ReloadValues();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) panel.PortsChanged -= ReloadValues;
+        base.Dispose(disposing);
+    }
+
+    void ReloadValues()
+    {
+        startup.Checked = Startup.Enabled;
+        hotKeys.Checked = Ports.HotKeysEnabled;
+        hotKeyProblem.Text = panel.HotKeyProblem;
+        foreach (var line in lines)
+        {
+            var name = Ports.Name(line.Code);
+            line.Name.Text = name;
+            line.Mouse.Show(new[] { "보내지 않음", "1번", "2번", "3번" }, Ports.MouseHost(line.Code));
+            line.Mouse.AccessibleName = $"{name}, 함께 보낼 마우스 {line.Mouse.Text}";
+            line.Shown.Checked = !Ports.Hidden.Contains(line.Code);
+            line.Shown.AccessibleName = name + " 보이기";
+        }
+        home.Show(new[] { "지정 안 함" }.Concat(panel.Codes.Select(Ports.Name)).ToArray(), Ports.KeyboardPort is byte code ? Array.IndexOf(panel.Codes, code) + 1 : 0);
+        home.AccessibleName = "이 컴퓨터의 포트 " + home.Text;
+        Relayout();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        CenterOn(Screen.FromPoint(Cursor.Position).WorkingArea);
+    }
+
+    protected override Size Arrange()
+    {
+        int width = S(430), pad = S(20), inner = width - pad * 2, gap = S(12), row = S(60), edge = S(14), drop = S(112), shown = S(46);
+
+        void Middle(TextBlock text, int x, int top, int height, int space) => text.Place(x, top + (height - text.HeightFor(space)) / 2, space);
+
+        PlaceHeader(width);
+        var y = general.Place(pad + S(2), HeaderHeight, inner) + S(8);
+        generalCard.SetBounds(pad, y, inner, row * 2);
+        startup.SetBounds(S(10), S(3), inner - S(20), row - S(6));
+        hotKeys.SetBounds(S(10), row + S(3), inner - S(20), row - S(6));
+        generalCard.SetLines(new[] { row });
+        y = generalCard.Bottom + gap;
+        hotKeyProblem.Visible = hotKeyProblem.Text != "";
+        if (hotKeyProblem.Text != "") y = hotKeyProblem.Place(pad, y, inner) + gap;
+
+        y = ports.Place(pad + S(2), y, inner) + S(8);
+        int header = S(34), line = S(45), shownLeft = inner - edge - shown, mouseLeft = shownLeft - S(12) - drop;
+        Middle(nameTitle, edge, 0, header, mouseLeft - edge);
+        Middle(mouseTitle, mouseLeft, 0, header, drop);
+        var titleWidth = Theme.TextWidth(shownTitle.Text, Theme.Font(12 * Ratio)) + S(2);
+        Middle(shownTitle, inner - edge - titleWidth, 0, header, titleWidth);
+        var top = header;
+        var tops = new List<int>();
+        foreach (var port in lines)
+        {
+            tops.Add(top);
+            Middle(port.Name, edge, top, line, mouseLeft - edge - S(8));
+            port.Mouse.SetBounds(mouseLeft, top + (line - S(30)) / 2, drop, S(30));
+            port.Shown.SetBounds(shownLeft + S(4), top + (line - S(30)) / 2, shown, S(30));
+            top += line;
+        }
+        tops.Add(top);
+        homeTitle.Place(edge, top + S(9), inner - edge * 3 - drop);
+        homeDetail.Place(edge, top + S(31), inner - edge * 3 - drop);
+        home.SetBounds(inner - edge - drop, top + (row - S(30)) / 2, drop, S(30));
+        portsCard.SetBounds(pad, y, inner, top + row);
+        portsCard.SetLines(tops);
+
+        y = portsCard.Bottom + gap;
+        done.SetBounds(width - pad - S(76), y, S(76), S(34));
+        Middle(version, pad + S(2), y, done.Height, inner - S(90));
+        return new Size(width, done.Bottom + pad);
+    }
+}
+
+// 트레이 아이콘과 단축키. 왼쪽 클릭은 패널, 오른쪽 클릭은 메뉴를 연다.
 sealed class TrayApp : ApplicationContext
 {
     readonly NotifyIcon tray = new NotifyIcon { Text = "모니터 입력 전환", Icon = LoadIcon(), Visible = true };
     readonly ContextMenuStrip menu = new ContextMenuStrip();
-    readonly MainForm form = new MainForm();
+    readonly PanelForm panel = new PanelForm();
     readonly HotKeys hotKeys;
+    SettingsForm settings;
+    bool closing;
 
     public TrayApp(EventWaitHandle showRequest, bool background)
     {
-        // 숨긴 포트의 단축키는 무시한다.
-        hotKeys = new HotKeys(index =>
-        {
-            foreach (var port in form.VisiblePorts.Where(port => port.Number == index + 1)) SwitchWithoutWindow(port.Code);
-        });
+        hotKeys = new HotKeys(index => panel.SwitchByHotKey(index + 1));
         ApplyHotKeys();
-        form.HotKeysChanged += ApplyHotKeys;
+        panel.SettingsRequested += OpenSettings;
 
-        menu.Opening += (sender, e) => { FillMenu(); MenuRenderer.Apply(menu, Native.ScaleAt(Cursor.Position)); e.Cancel = false; };
+        menu.Items.Add("설정…", null, (sender, e) => OpenSettings());
+        menu.Items.Add("종료", null, (sender, e) => { tray.Visible = false; ExitThread(); });
+        menu.Opening += (sender, e) => MenuRenderer.Apply(menu, Native.ScaleAt(Cursor.Position));
         tray.ContextMenuStrip = menu;
-        tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) form.Open(); };
+        tray.MouseDown += (sender, e) => closing = panel.OpenOrJustClosed;
+        tray.MouseClick += (sender, e) => 
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (closing) panel.ClosePanel();
+            else panel.Open(Cursor.Position);
+        };
 
         if (background)
         {
-            // 창을 띄우지 않아도 다른 스레드의 BeginInvoke를 받으려면 핸들이 있어야 한다.
-            _ = form.Handle;
-            form.RefreshCurrent();
+            // 패널을 띄우지 않아도 다른 스레드의 BeginInvoke를 받으려면 핸들이 있어야 한다.
+            _ = panel.Handle;
+            panel.RefreshCurrent();
         }
-        else form.Open();
-        form.WatchKeyboard();
-        // 이미 실행 중일 때 exe를 다시 실행하면 창을 연다.
-        ThreadPool.RegisterWaitForSingleObject(showRequest, (state, timedOut) => form.BeginInvoke((Action)form.Open), null, Timeout.Infinite, false);
+        else panel.Open();
+        panel.WatchKeyboard();
+        // 이미 실행 중일 때 exe를 다시 실행하면 패널을 연다.
+        ThreadPool.RegisterWaitForSingleObject(showRequest, (state, timedOut) => panel.BeginInvoke((Action)(() => panel.Open())), null, Timeout.Infinite, false);
+    }
+
+    void OpenSettings()
+    {
+        if (settings == null)
+        {
+            settings = new SettingsForm(panel, ApplyHotKeys);
+            settings.FormClosed += (sender, e) => settings = null;
+            settings.Show();
+        }
+        settings.WindowState = FormWindowState.Normal;
+        settings.Activate();
     }
 
     void ApplyHotKeys()
     {
-        var all = Enumerable.Range(0, Math.Min(form.PortCount, 9)).ToArray();
+        var all = Enumerable.Range(0, Math.Min(panel.Codes.Length, 9)).ToArray();
         foreach (var index in all) hotKeys.Unregister(index);
-        if (!Ports.HotKeysEnabled) return;
-        var failed = all.Where(index => !hotKeys.Register(index)).ToArray();
-        if (failed.Length > 0)
-            tray.ShowBalloonTip(5000, "단축키를 쓸 수 없음",
-                "다른 프로그램이 사용 중: " + string.Join(", ", failed.Select(index => $"Ctrl+Alt+Shift+{index + 1}")), ToolTipIcon.Warning);
-    }
-
-    // 창 없이 전환했을 때 마우스를 못 보냈으면 이유를 알림으로 보여 준다.
-    void SwitchWithoutWindow(byte code)
-    {
-        form.SwitchInput(code);
-        if (form.MouseProblem != "") tray.ShowBalloonTip(5000, "마우스를 보내지 못함", form.MouseProblem, ToolTipIcon.Warning);
-    }
-
-    void FillMenu()
-    {
-        menu.Items.Clear();
-        form.RefreshCurrent();
-        if (form.Current == null)
-        {
-            menu.Items.Add(new ToolStripMenuItem("모니터가 응답하지 않음") { Enabled = false });
-            menu.Items.Add(new ToolStripSeparator());
-        }
-        foreach (var (code, number) in form.VisiblePorts)
-        {
-            var mouseHost = Ports.MouseHost(code);
-            menu.Items.Add(new ToolStripMenuItem(Ports.Name(code) + (mouseHost == 0 ? "" : $"  (마우스 {mouseHost})"), null, (sender, e) => SwitchWithoutWindow(code))
-            {
-                Checked = code == form.Current,
-                ShortcutKeyDisplayString = Ports.HotKeysEnabled ? $"Ctrl+Alt+Shift+{number}" : "",
-            });
-        }
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("창 열기", null, (sender, e) => form.Open());
-        menu.Items.Add("설정…", null, (sender, e) => form.OpenSettings());
-        var startup = Startup.Enabled;
-        menu.Items.Add(new ToolStripMenuItem("컴퓨터를 켜면 자동 실행", null, (sender, e) => Startup.Enabled = !startup) { Checked = startup });
-        menu.Items.Add("종료", null, (sender, e) => { tray.Visible = false; ExitThread(); });
+        var failed = Ports.HotKeysEnabled ? all.Where(index => !hotKeys.Register(index)).ToArray() : new int[0];
+        panel.HotKeyProblem = failed.Length == 0 ? "" : "다른 앱이 사용 중인 단축키: " + string.Join(", ", failed.Select(index => $"Ctrl+Alt+Shift+{index + 1}"));
     }
 
     static Icon LoadIcon()

@@ -7,11 +7,11 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// Windows 11 색. 시스템의 밝은/어두운 모드와 강조색을 따른다.
+// 두 앱이 함께 쓰는 색(mac/main.swift의 Theme과 같은 값). 시스템의 밝은/어두운 모드를 따른다.
 static class Theme
 {
     public static bool Dark { get; private set; }
-    public static Color Back, Card, CardHover, CardPressed, Border, Text, SubText, Accent, OnAccent, WarnBack, Warn, MenuBack, MenuHover, Track;
+    public static Color Back, Card, Hover, Pressed, Border, Field, Text, SubText, Accent, OnAccent, AccentText, Tint, Badge, WarnBack, Warn, Track;
 
     static readonly Dictionary<(float, bool), Font> fonts = new Dictionary<(float, bool), Font>();
 
@@ -22,9 +22,8 @@ static class Theme
         if (SystemInformation.HighContrast)
         {
             Dark = SystemColors.Window.GetBrightness() < 0.5f;
-            Back = Card = WarnBack = MenuBack = SystemColors.Window;
-            CardHover = CardPressed = MenuHover = SystemColors.Window;
-            Border = Text = SubText = Warn = Track = SystemColors.WindowText;
+            Back = Card = WarnBack = Hover = Pressed = Tint = Badge = SystemColors.Window;
+            Border = Field = Text = SubText = Warn = Track = AccentText = SystemColors.WindowText;
             Accent = SystemColors.Highlight;
             OnAccent = SystemColors.HighlightText;
             return;
@@ -33,22 +32,17 @@ static class Theme
         Dark = Registry.GetValue(personalize, "AppsUseLightTheme", 1) is int light && light == 0;
         if (Dark)
         {
-            Back = Rgb(0x202020); Card = Rgb(0x2B2B2B); CardHover = Rgb(0x323232); CardPressed = Rgb(0x272727); Border = Rgb(0x3A3A3A);
-            Text = Rgb(0xFFFFFF); SubText = Rgb(0xC5C5C5); Track = Rgb(0x9E9E9E);
-            WarnBack = Rgb(0x433519); Warn = Rgb(0xFCE100); MenuBack = Rgb(0x2C2C2C); MenuHover = Rgb(0x3A3A3A);
+            Back = Rgb(0x1D1E22); Card = Rgb(0x292B30); Hover = Rgb(0x35383F); Pressed = Rgb(0x3D4048); Border = Rgb(0x3C3F47); Field = Rgb(0x555963);
+            Text = Rgb(0xF5F6F8); SubText = Rgb(0xABB0BB); Track = Rgb(0x6D7380); Badge = Rgb(0x3D4048);
+            Accent = Rgb(0x3D6EE8); AccentText = Rgb(0x9DB9FF); Tint = Rgb(0x2D3A5C); WarnBack = Rgb(0x40351E); Warn = Rgb(0xFFC65C);
         }
         else
         {
-            Back = Rgb(0xF3F3F3); Card = Rgb(0xFBFBFB); CardHover = Rgb(0xF6F6F6); CardPressed = Rgb(0xF0F0F0); Border = Rgb(0xE0E0E0);
-            Text = Rgb(0x1A1A1A); SubText = Rgb(0x5D5D5D); Track = Rgb(0x868686);
-            WarnBack = Rgb(0xFFF4CE); Warn = Rgb(0x9D5D00); MenuBack = Rgb(0xF9F9F9); MenuHover = Rgb(0xEDEDED);
+            Back = Rgb(0xF5F6F8); Card = Rgb(0xFFFFFF); Hover = Rgb(0xF1F2F5); Pressed = Rgb(0xE6E8ED); Border = Rgb(0xE2E5EB); Field = Rgb(0xCDD2DB);
+            Text = Rgb(0x171A21); SubText = Rgb(0x5C6370); Track = Rgb(0xA3AAB8); Badge = Rgb(0xECEEF2);
+            Accent = Rgb(0x2B5FE3); AccentText = Rgb(0x2B5FE3); Tint = Rgb(0xE7EEFF); WarnBack = Rgb(0xFFF3D6); Warn = Rgb(0x9A5B00);
         }
-        // 강조색은 밝기 순서로 8개가 저장돼 있다. Windows 11은 어두운 모드에서 2번째, 밝은 모드에서 5번째를 쓴다.
-        var palette = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette", null) as byte[];
-        var offset = Dark ? 4 : 16;
-        Accent = palette != null && palette.Length >= 32 ? Color.FromArgb(palette[offset], palette[offset + 1], palette[offset + 2])
-            : Rgb(Dark ? 0x60CDFF : 0x005FB8);
-        OnAccent = Accent.R * 0.299 + Accent.G * 0.587 + Accent.B * 0.114 > 150 ? Color.Black : Color.White;
+        OnAccent = Color.White;
     }
 
     static Color Rgb(int value) => Color.FromArgb(0xFF, Color.FromArgb(value));
@@ -97,7 +91,7 @@ static class Theme
         TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
 }
 
-enum Glyph { Monitor, Gear, Back, More, Check, Warning }
+enum Glyph { Gear, More, Check, Chevron, Warning, Close }
 
 static class Glyphs
 {
@@ -113,11 +107,6 @@ static class Glyphs
         using (var pen = new Pen(color, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             switch (glyph)
             {
-                case Glyph.Monitor:
-                    using (var screen = Theme.Round(new RectangleF(2, 3, 16, 11), 2)) graphics.DrawPath(pen, screen);
-                    graphics.DrawLines(pen, new[] { new PointF(10, 14), new PointF(10, 17) });
-                    graphics.DrawLine(pen, 6.5f, 17, 13.5f, 17);
-                    break;
                 case Glyph.Gear:
                     graphics.DrawEllipse(pen, 7.3f, 7.3f, 5.4f, 5.4f);
                     graphics.DrawPolygon(pen, Enumerable.Range(0, 32).Select(index =>
@@ -127,15 +116,18 @@ static class Glyphs
                         return new PointF((float)(10 + radius * Math.Sin(angle)), (float)(10 - radius * Math.Cos(angle)));
                     }).ToArray());
                     break;
-                case Glyph.Back:
-                    graphics.DrawLine(pen, 3.5f, 10, 16.5f, 10);
-                    graphics.DrawLines(pen, new[] { new PointF(9, 4.5f), new PointF(3.5f, 10), new PointF(9, 15.5f) });
+                case Glyph.Chevron:
+                    graphics.DrawLines(pen, new[] { new PointF(6, 8), new PointF(10, 12), new PointF(14, 8) });
                     break;
                 case Glyph.More:
                     foreach (var x in new[] { 4.5f, 10, 15.5f }) graphics.FillEllipse(brush, x - 1.3f, 8.7f, 2.6f, 2.6f);
                     break;
                 case Glyph.Check:
                     graphics.DrawLines(pen, new[] { new PointF(4, 10.5f), new PointF(8, 14.5f), new PointF(16, 6) });
+                    break;
+                case Glyph.Close:
+                    graphics.DrawLine(pen, 5, 5, 15, 15);
+                    graphics.DrawLine(pen, 15, 5, 5, 15);
                     break;
                 case Glyph.Warning:
                     graphics.DrawPolygon(pen, new[] { new PointF(10, 3), new PointF(18, 17), new PointF(2, 17) });
@@ -173,7 +165,8 @@ static class Native
         Set(window, captionColor, SystemInformation.HighContrast ? defaultColor : ColorTranslator.ToWin32(Theme.Back));
     }
 
-    public static void StyleMenu(IntPtr window)
+    // 메뉴와 패널의 모서리를 둥글게 한다.
+    public static void StylePopup(IntPtr window)
     {
         const int corner = 33, borderColor = 34, round = 2;
         Set(window, corner, round);
@@ -188,6 +181,11 @@ static class Native
     // ClientSize는 창이 있는 화면의 배율을 모르고 계산하므로, 실제 크기를 재서 맞춘다.
     public static void ResizeClient(Form form, Size size)
     {
+        if (form.FormBorderStyle == FormBorderStyle.None)
+        {
+            form.Size = size;
+            return;
+        }
         GetClientRect(form.Handle, out var client);
         form.Size += size - new Size(client.Right, client.Bottom);
     }
@@ -205,12 +203,12 @@ sealed class MenuRenderer : ToolStripProfessionalRenderer
     {
         menu.Renderer = new MenuRenderer(scale);
         menu.Font = Theme.Font(14 * scale);
-        menu.BackColor = Theme.MenuBack;
+        menu.BackColor = Theme.Card;
         menu.ForeColor = Theme.Text;
         menu.Padding = new Padding(0, (int)(4 * scale), 0, (int)(4 * scale));
         menu.HandleCreated -= Created;
         menu.HandleCreated += Created;
-        if (menu.IsHandleCreated) Native.StyleMenu(menu.Handle);
+        if (menu.IsHandleCreated) Native.StylePopup(menu.Handle);
         foreach (ToolStripItem item in menu.Items)
         {
             if (item is ToolStripSeparator) continue;
@@ -219,9 +217,9 @@ sealed class MenuRenderer : ToolStripProfessionalRenderer
         }
     }
 
-    static void Created(object sender, EventArgs e) => Native.StyleMenu(((Control)sender).Handle);
+    static void Created(object sender, EventArgs e) => Native.StylePopup(((Control)sender).Handle);
 
-    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) => e.Graphics.Clear(Theme.MenuBack);
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) => e.Graphics.Clear(Theme.Card);
 
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
 
@@ -236,7 +234,7 @@ sealed class MenuRenderer : ToolStripProfessionalRenderer
     {
         if (!e.Item.Enabled || !(e.Item.Selected || e.Item.Pressed)) return;
         var box = new RectangleF(4 * scale, scale, e.Item.Width - 8 * scale, e.Item.Height - 2 * scale);
-        Theme.FillRound(e.Graphics, box, 4 * scale, Theme.MenuHover, SystemInformation.HighContrast ? Theme.Accent : (Color?)null);
+        Theme.FillRound(e.Graphics, box, 4 * scale, Theme.Hover, SystemInformation.HighContrast ? Theme.Accent : (Color?)null);
     }
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
