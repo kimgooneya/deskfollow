@@ -17,13 +17,24 @@ RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 ManifestDPIAware true
 
-LoadLanguageFile "${NSISDIR}\Contrib\Language files\Korean.nlf"
+; 첫 줄의 언어는 지원하지 않는 언어의 시스템에서 쓴다. 문구는 strings.json과 같다.
+!macro LANGUAGE FILE ID TITLE_TEXT REMOVE_TEXT
+  LoadLanguageFile "${NSISDIR}\Contrib\Language files\${FILE}.nlf"
+  VIAddVersionKey /LANG=${ID} "ProductName" "${TITLE}"
+  VIAddVersionKey /LANG=${ID} "FileDescription" "${TITLE_TEXT}"
+  VIAddVersionKey /LANG=${ID} "FileVersion" "${VERSION}"
+  VIAddVersionKey /LANG=${ID} "ProductVersion" "${VERSION}"
+  VIAddVersionKey /LANG=${ID} "LegalCopyright" "MIT License"
+  LangString REMOVE ${ID} "${REMOVE_TEXT}"
+!macroend
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1042 "ProductName" "${TITLE}"
-VIAddVersionKey /LANG=1042 "FileDescription" "${TITLE} 설치"
-VIAddVersionKey /LANG=1042 "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=1042 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=1042 "LegalCopyright" "MIT License"
+!insertmacro LANGUAGE English 1033 "Install MonitorSwitch" "Uninstall MonitorSwitch?"
+!insertmacro LANGUAGE Korean 1042 "MonitorSwitch 설치" "MonitorSwitch를 제거할까요?"
+!insertmacro LANGUAGE Japanese 1041 "MonitorSwitchのインストール" "MonitorSwitchを削除しますか？"
+!insertmacro LANGUAGE SimpChinese 2052 "安装 MonitorSwitch" "要卸载 MonitorSwitch 吗？"
+!insertmacro LANGUAGE TradChinese 1028 "安裝 MonitorSwitch" "要解除安裝 MonitorSwitch 嗎？"
+!insertmacro LANGUAGE Spanish 1034 "Instalar MonitorSwitch" "¿Desinstalar MonitorSwitch?"
+!insertmacro LANGUAGE French 1036 "Installer MonitorSwitch" "Désinstaller MonitorSwitch ?"
 
 Icon "../icon/app.ico"
 UninstallIcon "../icon/app.ico"
@@ -54,7 +65,7 @@ Function un.onInit
       Quit
     ${EndIf}
     ; 앱 파일이 이미 없으면 화면을 띄울 수 없으니 기본 창으로 묻는다.
-    MessageBox MB_YESNO "${TITLE}를 제거할까요?" IDYES +2
+    MessageBox MB_YESNO "$(REMOVE)" IDYES +2
     Quit
     SetSilent silent
   ${EndIf}

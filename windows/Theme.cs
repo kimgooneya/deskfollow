@@ -13,7 +13,7 @@ static class Theme
     public static bool Dark { get; private set; }
     public static Color Back, Card, Hover, Pressed, Border, Field, Text, SubText, Accent, OnAccent, AccentText, Tint, Badge, WarnBack, Warn, Track;
 
-    static readonly Dictionary<(float, bool), Font> fonts = new Dictionary<(float, bool), Font>();
+    static readonly Dictionary<(string, float, bool), Font> fonts = new Dictionary<(string, float, bool), Font>();
 
     static Theme() => Load();
 
@@ -50,11 +50,16 @@ static class Theme
     public static Color Mix(Color color, Color other, double amount) => Color.FromArgb(
         (int)(color.R + (other.R - color.R) * amount), (int)(color.G + (other.G - color.G) * amount), (int)(color.B + (other.B - color.B) * amount));
 
-    // 글꼴은 계속 다시 쓰므로 지우지 않는다.
-    public static Font Font(float pixels, bool bold = false)
+    // 같은 한자도 언어마다 모양이 달라 그 언어의 글꼴을 쓴다. 모두 Windows에 들어 있다.
+    static string Family(string language) => language == "ko" ? "Malgun Gothic" : language == "ja" ? "Yu Gothic UI"
+        : language == "zh-Hans" ? "Microsoft YaHei UI" : language == "zh-Hant" ? "Microsoft JhengHei UI" : "Segoe UI";
+
+    // 글꼴은 계속 다시 쓰므로 지우지 않는다. language가 없으면 지금 언어의 글꼴이다.
+    public static Font Font(float pixels, bool bold = false, string language = null)
     {
-        if (!fonts.TryGetValue((pixels, bold), out var font))
-            fonts[(pixels, bold)] = font = new Font("Malgun Gothic", pixels, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        var family = Family(language ?? L10n.Current);
+        if (!fonts.TryGetValue((family, pixels, bold), out var font))
+            fonts[(family, pixels, bold)] = font = new Font(family, pixels, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
         return font;
     }
 
