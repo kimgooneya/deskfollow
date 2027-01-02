@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -303,6 +304,37 @@ static class Ports
     }
 }
 
+// 컴퓨터를 켜고 로그인하면 창 없이 트레이에서 실행한다. 설치 프로그램(installer.nsi)도 같은 값을 쓴다.
+static class Startup
+{
+    public const string BackgroundArgument = "--background";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // 작업 관리자의 "시작 앱"에서 끄면 Windows가 여기에 첫 바이트가 홀수인 값을 적는다.
+    const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    const string Name = "MonitorSwitch";
+
+    public static bool Enabled
+    {
+        get
+        {
+            using (var run = Registry.CurrentUser.OpenSubKey(RunKey))
+            using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey))
+                return run?.GetValue(Name) != null
+                    && !(approved?.GetValue(Name) is byte[] state && state.Length > 0 && (state[0] & 1) == 1);
+        }
+        set
+        {
+            using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
+            using (var approved = Registry.CurrentUser.CreateSubKey(ApprovedKey))
+            {
+                if (value) run.SetValue(Name, $"\"{Application.ExecutablePath}\" {BackgroundArgument}");
+                else run.DeleteValue(Name, false);
+                approved.DeleteValue(Name, false);
+            }
+        }
+    }
+}
+
 // 단축키 Ctrl+Alt+Shift+숫자
 sealed class HotKeys : NativeWindow
 {
@@ -551,7 +583,7 @@ sealed class TrayApp : ApplicationContext
     readonly MainForm form = new MainForm();
     readonly HotKeys hotKeys;
 
-    public TrayApp(EventWaitHandle showRequest)
+    public TrayApp(EventWaitHandle showRequest, bool background)
     {
         // 숨긴 포트의 단축키는 무시한다.
         hotKeys = new HotKeys(index =>
@@ -567,7 +599,13 @@ sealed class TrayApp : ApplicationContext
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) form.Open(); };
 
-        form.Open();
+        if (background)
+        {
+            // 창을 띄우지 않아도 다른 스레드의 BeginInvoke를 받으려면 핸들이 있어야 한다.
+            _ = form.Handle;
+            form.RefreshCurrent();
+        }
+        else form.Open();
         form.WatchKeyboard();
         // 이미 실행 중일 때 exe를 다시 실행하면 창을 연다.
         ThreadPool.RegisterWaitForSingleObject(showRequest, (state, timedOut) => form.BeginInvoke((Action)form.Open), null, Timeout.Infinite, false);
@@ -600,6 +638,8 @@ sealed class TrayApp : ApplicationContext
         }
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("창 열기", null, (sender, e) => form.Open());
+        var startup = Startup.Enabled;
+        menu.Items.Add(new ToolStripMenuItem("컴퓨터를 켜면 자동 실행", null, (sender, e) => Startup.Enabled = !startup) { Checked = startup });
         menu.Items.Add("종료", null, (sender, e) => { tray.Visible = false; ExitThread(); });
     }
 
@@ -613,8 +653,13 @@ sealed class TrayApp : ApplicationContext
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] arguments)
     {
+        if (arguments.Contains("--quit"))
+        {
+            QuitOthers();
+            return;
+        }
         using (var showRequest = new EventWaitHandle(false, EventResetMode.AutoReset, "MonitorSwitch.Show", out var isFirst))
         {
             if (!isFirst)
@@ -623,7 +668,26 @@ static class Program
                 return;
             }
             Application.EnableVisualStyles();
-            Application.Run(new TrayApp(showRequest));
+            Application.Run(new TrayApp(showRequest, arguments.Contains(Startup.BackgroundArgument)));
         }
+    }
+
+    // 설치 프로그램이 파일을 바꾸기 전에 부른다. 예전 단독 exe는 이름에 버전이 붙어 있어(MonitorSwitch-1.3.0.exe) 앞부분만 견준다.
+    static void QuitOthers()
+    {
+        using (var self = Process.GetCurrentProcess())
+            foreach (var process in Process.GetProcesses())
+                using (process)
+                {
+                    if (process.Id == self.Id || process.SessionId != self.SessionId
+                        || !process.ProcessName.StartsWith("MonitorSwitch", StringComparison.OrdinalIgnoreCase)
+                        || process.ProcessName.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    try
+                    {
+                        process.Kill();
+                        process.WaitForExit(5000);
+                    }
+                    catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
+                }
     }
 }

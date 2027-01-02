@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import IOKit
 import IOKit.hid
 import OSLog
+import ServiceManagement
 import SwiftUI
 
 private let log = Logger(subsystem: "local.monitorswitch", category: "app")
@@ -252,9 +253,87 @@ enum Ports {
         set { UserDefaults.standard.set(newValue.map { Int($0) }, forKey: "keyboardPort") }
     }
 
+    /// 단축키를 쓸지. 따로 끄지 않았으면 쓴다.
+    static var usesHotKeys: Bool {
+        get { UserDefaults.standard.object(forKey: "usesHotKeys") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "usesHotKeys") }
+    }
+
     static var hidden: Set<UInt8> {
         get { Set((UserDefaults.standard.array(forKey: "hidden") as? [Int] ?? []).map(UInt8.init)) }
         set { UserDefaults.standard.set(newValue.map(Int.init), forKey: "hidden") }
+    }
+}
+
+// MARK: - 설치
+
+/// dmg에서 끌어다 놓는 설치에는 설치 프로그램이 없으므로, 이전 앱을 끄는 일 등을 앱이 직접 한다.
+enum Install {
+    private static let path = Bundle.main.bundlePath
+
+    static var isInApplications: Bool {
+        path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
+    /// dmg 안에서 바로 열었다. 내려받은 앱을 옮기지 않고 열면 macOS가 임시 위치(AppTranslocation)에서 실행한다.
+    static var isTemporary: Bool { path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") }
+
+    static func askToMove() {
+        let alert = NSAlert()
+        alert.messageText = "MonitorSwitch를 응용 프로그램 폴더로 옮겨 주세요."
+        alert.informativeText = "설치 창에서 MonitorSwitch를 응용 프로그램 폴더로 끌어다 놓은 뒤, 그 폴더에서 열어 주세요."
+        alert.addButton(withTitle: "확인")
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    /// 다른 폴더에서 실행 중인 이전 버전을 끈다. 함께 켜져 있으면 단축키와 마우스 전환이 겹친다.
+    static func quitOthers() {
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0.processIdentifier != getpid() }
+        others.forEach { $0.terminate() }
+        let deadline = Date().addingTimeInterval(3)
+        while others.contains(where: { kill($0.processIdentifier, 0) == 0 }), Date() < deadline { usleep(50_000) }
+        others.filter { kill($0.processIdentifier, 0) == 0 }.forEach { $0.forceTerminate() }
+    }
+}
+
+// MARK: - 로그인할 때 자동 실행
+
+enum LoginItem {
+    private static let turnedOffKey = "loginItemTurnedOff"
+    private static let versionKey = "loginItemVersion"
+
+    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    /// 실패하면 이유를 돌려준다.
+    static func set(_ enabled: Bool) -> String? {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            UserDefaults.standard.set(!enabled, forKey: turnedOffKey)
+            log.notice("자동 실행 \(enabled ? "켬" : "끔", privacy: .public)")
+        } catch {
+            log.error("자동 실행 변경 실패: \(error.localizedDescription, privacy: .public)")
+            return error.localizedDescription
+        }
+        return SMAppService.mainApp.status == .requiresApproval ? "시스템 설정 > 일반 > 로그인 항목에서 MonitorSwitch를 허용해 주세요." : nil
+    }
+
+    /// 새 버전을 설치하고 처음 열 때 켠다. 이전 앱을 지우고 새로 넣으면 등록이 사라질 수 있어 버전마다 한 번 확인한다.
+    /// 사용자가 앱이나 시스템 설정에서 꺼 두었으면 그대로 둔다. 빌드 폴더의 앱은 등록하지 않는다.
+    static func enableAfterInstall() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        guard Install.isInApplications, UserDefaults.standard.string(forKey: versionKey) != version else { return }
+        if !UserDefaults.standard.bool(forKey: turnedOffKey), ![.enabled, .requiresApproval].contains(SMAppService.mainApp.status) {
+            guard set(true) == nil else { return }
+        }
+        UserDefaults.standard.set(version, forKey: versionKey)
+    }
+
+    /// 로그인 항목으로 실행되었다. applicationDidFinishLaunching 안에서만 알 수 있다.
+    static var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
 }
 
@@ -280,6 +359,15 @@ final class AppState: ObservableObject {
     @Published private(set) var mousePermitted = Mouse.isPermitted
     @Published var showsSettings = false
     @Published private(set) var hasHidden = false
+    @Published private(set) var startsAtLogin = LoginItem.isEnabled
+    @Published private(set) var loginItemProblem = ""
+    @Published var usesHotKeys = Ports.usesHotKeys {
+        didSet {
+            Ports.usesHotKeys = usesHotKeys
+            onHotKeysChange()
+        }
+    }
+    var onHotKeysChange = {}
 
     private var check: DispatchWorkItem?
     private var poll: Timer?
@@ -356,6 +444,16 @@ final class AppState: ObservableObject {
 
     /// 마우스를 함께 보내도록 해 두었는데 권한이 없다.
     var needsPermission: Bool { !mousePermitted && ports.contains { $0.mouseHost != 0 } }
+
+    func setStartsAtLogin(_ enabled: Bool) {
+        loginItemProblem = LoginItem.set(enabled) ?? ""
+        startsAtLogin = LoginItem.isEnabled
+    }
+
+    func refreshLoginItem() {
+        startsAtLogin = LoginItem.isEnabled
+        if startsAtLogin { loginItemProblem = "" }
+    }
 
     func refreshPermission() { mousePermitted = Mouse.isPermitted }
 
@@ -476,7 +574,7 @@ struct PortsView: View {
                     Button { state.switchInput(to: port.id) } label: {
                         VStack(spacing: 4) {
                             Text(port.name).font(.title3.weight(.semibold)).lineLimit(1)
-                            Text("\(Ports.defaultName(port.id))  ⌃⌥⇧\(port.number)" + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
+                            Text(Ports.defaultName(port.id) + (state.usesHotKeys ? "  ⌃⌥⇧\(port.number)" : "") + (port.mouseHost == 0 ? "" : "  마우스 \(port.mouseHost)") + (port.followsKeyboard ? "  ⌨︎" : ""))
                                 .font(.caption).opacity(0.75)
                         }
                         .frame(maxWidth: .infinity, minHeight: 64)
@@ -518,6 +616,14 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("설정").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("로그인할 때 자동 실행", isOn: Binding(get: { state.startsAtLogin }, set: { state.setStartsAtLogin($0) }))
+                if !state.loginItemProblem.isEmpty {
+                    Text(state.loginItemProblem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle("단축키로 포트 전환 (⌃⌥⇧ + 숫자)", isOn: $state.usesHotKeys)
+            }
+            Divider()
             VStack(alignment: .leading, spacing: 8) {
                 Text("마우스 권한").font(.headline)
                 if state.mousePermitted {
@@ -566,7 +672,10 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 380)
-        .onAppear { state.refreshPermission() }
+        .onAppear {
+            state.refreshPermission()
+            state.refreshLoginItem()
+        }
     }
 }
 
@@ -588,6 +697,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let launchedAtLogin = LoginItem.launchedAtLogin
+        if Install.isTemporary {
+            Install.askToMove()
+            NSApp.terminate(nil)
+            return
+        }
+        Install.quitOthers()
         let icon = Bundle.main.image(forResource: "menubar")
         icon?.isTemplate = true
         icon?.accessibilityDescription = "모니터 입력 전환"
@@ -598,9 +714,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSApp.mainMenu = makeMainMenu()
         installHotKeyHandler()
         registerHotKeys()
+        state.onHotKeysChange = { [unowned self] in registerHotKeys() }
         state.watchKeyboard()
         state.watchMonitor()
-        showWindow()
+        LoginItem.enableAfterInstall()
+        state.refreshLoginItem()
+        if launchedAtLogin { state.refresh() } else { showWindow() }
     }
 
     /// 이미 실행 중일 때 앱이나 Dock 아이콘을 다시 누르면 창을 연다.
@@ -611,8 +730,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowDidBecomeKey(_ notification: Notification) { state.refresh() }
 
-    /// 시스템 설정에서 권한을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
-    func applicationDidBecomeActive(_ notification: Notification) { state.refreshPermission() }
+    /// 시스템 설정에서 권한이나 로그인 항목을 바꾸고 돌아왔을 때 설정 모달의 표시를 고친다.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        state.refreshPermission()
+        state.refreshLoginItem()
+    }
 
     /// 설정 모달이 열려 있어도 앱을 종료할 수 있게 한다.
     func windowWillBeginSheet(_ notification: Notification) {
@@ -661,7 +783,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return main
     }
 
+    /// 설정에 맞춰 단축키를 등록하거나 푼다. 끄면 다른 앱이 같은 단축키를 쓸 수 있다.
     private func registerHotKeys() {
+        hotKeys.forEach { if let key = $0 { UnregisterEventHotKey(key) } }
+        hotKeys = []
+        guard state.usesHotKeys else { return }
         let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
         for (index, key) in keys.prefix(state.codes.count).enumerated() {
             var ref: EventHotKeyRef?
@@ -694,7 +820,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             menu.addItem(.separator())
         }
         for port in state.ports {
-            let item = NSMenuItem(title: port.name + (port.mouseHost == 0 ? "" : "  (마우스 \(port.mouseHost))"), action: #selector(pickPort), keyEquivalent: port.number <= 9 ? "\(port.number)" : "")
+            let item = NSMenuItem(title: port.name + (port.mouseHost == 0 ? "" : "  (마우스 \(port.mouseHost))"), action: #selector(pickPort), keyEquivalent: state.usesHotKeys && port.number <= 9 ? "\(port.number)" : "")
             item.keyEquivalentModifierMask = [.control, .option, .shift]
             item.target = self
             item.tag = Int(port.id)

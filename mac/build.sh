@@ -19,4 +19,6 @@ cat > $app/Contents/Info.plist <<P
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 P
-codesign --force --sign - $app
+# 개발용 인증서가 있으면 그것으로 서명해야 다시 빌드해도 입력 모니터링 권한이 유지된다.
+identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ && !/REVOKED/ { print $2; exit }')
+codesign --force --sign "${identity:--}" $app

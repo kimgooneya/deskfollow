@@ -7,7 +7,7 @@
 ## 기능
 
 - 창, 트레이(메뉴 막대), 단축키로 모니터 입력 전환
-  - 단축키: `Ctrl+Alt(⌥)+Shift+숫자`
+  - 단축키: `Ctrl+Alt(⌥)+Shift+숫자`. macOS에서는 설정에서 끌 수 있습니다.
 - 포트마다 마우스 번호(Easy-Switch 1~3)를 지정해 함께 전환
 - 키보드를 받은 컴퓨터가 모니터를 불러오고, 떠난 컴퓨터가 마우스를 뒤따라 보냄
 - 모니터를 받을 컴퓨터의 창이나 트레이에서 바꿔도, 마우스를 가진 컴퓨터가 뒤따라 보냄
@@ -25,6 +25,15 @@
 - macOS: 모니터 전환(DP 1, HDMI 1)과 마우스 보내기를 확인했습니다. 키보드 따라가기는 아직 확인 중입니다.
 - Windows: 컴파일만 확인했고 실제 동작은 아직 확인 중입니다.
 
+## 설치
+
+설치한 앱을 한 번 열면, 그다음부터는 로그인할 때 창 없이 트레이(메뉴 막대)에서 자동으로 실행됩니다. 설정은 새 버전을 설치해도 그대로 남습니다.
+
+- **macOS:** 켜져 있는 이전 버전을 종료하고, `MonitorSwitch-버전.dmg`를 열어 앱을 `Applications`(응용 프로그램) 폴더로 끌어다 놓은 뒤 그 폴더에서 엽니다. 공증하지 않아 처음에는 막힐 수 있습니다. 그때는 시스템 설정 > 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다. 지울 때는 앱을 휴지통으로 옮깁니다.
+- **Windows:** `MonitorSwitch-Setup-버전.exe`를 실행합니다. 관리자 권한 없이 현재 사용자에게만 설치됩니다. 서명하지 않아 "PC 보호" 창이 뜨면 추가 정보 > 실행을 누릅니다. 지울 때는 설정 > 앱에서 제거합니다.
+
+자동 실행은 macOS에서는 앱 설정의 "로그인할 때 자동 실행", Windows에서는 트레이 메뉴의 "컴퓨터를 켜면 자동 실행"에서 끌 수 있습니다. 새 버전을 설치해도 꺼 둔 상태가 유지됩니다.
+
 ## 빌드
 
 **macOS** (Apple Silicon, macOS 14 이상, Xcode 명령줄 도구)
@@ -33,7 +42,9 @@
 mac/build.sh
 ```
 
-`mac/MonitorSwitch.app`이 만들어집니다. 마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 허용해야 합니다. 다시 빌드하면 권한도 다시 허용해야 합니다.
+`mac/MonitorSwitch.app`이 만들어집니다. 마우스를 보내려면 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링에서 허용해야 합니다. Apple Development 인증서가 없으면 다시 빌드할 때마다 권한도 다시 허용해야 합니다.
+
+설치 파일은 `mac/package.sh`로 만듭니다. 앱을 빌드한 뒤 `mac/MonitorSwitch-버전.dmg`에 담습니다.
 
 **Windows** (Windows 10/11에서 실행, .NET SDK로 빌드)
 
@@ -41,7 +52,11 @@ mac/build.sh
 dotnet build windows -c Release
 ```
 
-`windows/bin/Release/net48/MonitorSwitch.exe` 파일 하나만 있으면 됩니다.
+설치 프로그램은 [NSIS](https://nsis.sourceforge.io)로 만듭니다. `windows/bin/MonitorSwitch-Setup-버전.exe`가 만들어집니다.
+
+```bash
+makensis windows/installer.nsi
+```
 
 ## 설정
 
